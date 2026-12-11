@@ -32,6 +32,7 @@ export function renderTitleMarkup(): string {
     '<div class="title-actions">',
     '<button type="button" class="button" data-title-action="continue">Continue</button>',
     '<button type="button" class="button button-quiet" data-title-action="grid">Grid</button>',
+    '<button type="button" id="title-post-fx" class="button button-quiet" data-game-action="postfx" data-postfx-toggle="true" aria-pressed="true">Post FX: On</button>',
     '</div>',
     '</section>',
   ].join('');

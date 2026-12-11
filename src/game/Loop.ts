@@ -6,8 +6,11 @@ export const MAX_FRAME_SECONDS = 0.25;
 export interface LoopHandlers {
   /** Advance the simulation by exactly one fixed step. */
   tick(stepSeconds: number): void;
-  /** Draw one frame; alpha is the fraction of a fixed step already simulated. */
-  render(alpha: number): void;
+  /**
+   * Draw one frame; alpha is the fraction of a fixed step already simulated
+   * and deltaSeconds is the wall time since the previous presented frame.
+   */
+  render(alpha: number, deltaSeconds: number): void;
   /** Called once at startup and whenever the canvas display size changes. */
   resize?(width: number, height: number, pixelRatio: number): void;
 }
@@ -80,9 +83,13 @@ export function startLoop(
   const frame = (now: number): void => {
     if (!running) return;
     frameId = requestAnimationFrame(frame);
+    const elapsedSeconds = Math.min(
+      Math.max((now - lastTime) / 1000, 0),
+      maxFrame,
+    );
     const advance = advanceAccumulator(
       accumulator,
-      (now - lastTime) / 1000,
+      elapsedSeconds,
       fixedStep,
       maxFrame,
     );
@@ -91,7 +98,7 @@ export function startLoop(
     for (let i = 0; i < advance.ticks; i += 1) {
       handlers.tick(fixedStep);
     }
-    handlers.render(advance.alpha);
+    handlers.render(advance.alpha, elapsedSeconds);
   };
 
   const resizeObserver =

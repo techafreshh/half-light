@@ -26,6 +26,7 @@ import {
   trailColorRgb,
 } from './render/Palette';
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
+import type { PostFx, PostFxDebugState } from './render/PostFx';
 import {
   createInitialSimState,
   type GameMode,
@@ -349,6 +350,11 @@ interface HalfLightDebugApi {
   readonly camera: Renderer['camera'] | null;
   readonly background: string;
   readonly bg: string;
+  readonly postFx: PostFx | null;
+  readonly postFX: PostFx | null;
+  readonly fx: PostFx | null;
+  readonly postFxEnabled: boolean;
+  readonly postFxAutoDisabled: boolean;
   press(key: string): this;
   release(key: string): this;
   sample(): KeyboardSample;
@@ -360,6 +366,10 @@ interface HalfLightDebugApi {
   getBackgroundHex(): string;
   setMode(mode: GameMode): GameMode;
   toggleMode(): GameMode;
+  getPostFx(): PostFx | null;
+  getPostFxState(): PostFxDebugState | null;
+  setPostFx(enabled: boolean): boolean;
+  togglePostFx(): boolean;
   setPlayer(x: number, y: number): void;
   playerScreen(): { x: number; y: number };
   palette: {
@@ -418,6 +428,11 @@ interface DebugWindow extends Window {
   trailColorRgb?: typeof trailColorRgb;
   trailColorForAgeTicks?: typeof trailColorForAgeTicks;
   getPalette?: typeof getPalette;
+  postFx?: PostFx | null;
+  __postFx?: PostFx | null;
+  halfLightPostFx?: PostFx | null;
+  setPostFx?: (enabled: boolean) => boolean;
+  togglePostFx?: () => boolean;
   renderer?: Renderer | null;
   scene?: Renderer['scene'] | null;
   camera?: Renderer['camera'] | null;
@@ -442,6 +457,8 @@ function boot(): void {
     storage: saveStore,
   });
   let progress = saveStore.loadProgress();
+  let settings = saveStore.loadSettings();
+  let postFxFallbackEnabled = settings.postFx;
   let tickCount = 0;
   let lastFrame: InputFrame = { ...IDLE_INPUT_FRAME };
   const history: InputFrame[] = [];
@@ -456,6 +473,7 @@ function boot(): void {
       // No MSAA: flat fills stay exact-coloured and the 60fps budget holds
       // even where WebGL is software-rendered.
       antialias: false,
+      postFx: settings.postFx,
     });
     if (simState.mode !== 'day') renderer.setMode(simState.mode);
     renderer.render(simState);
@@ -466,10 +484,64 @@ function boot(): void {
   const background = (): string =>
     renderer?.getBackgroundHex() ?? getPalette(simState.mode).background;
 
-  const drawFrame = (): void => {
-    if (renderer) renderer.render(simState);
+  const drawFrame = (alpha = 0, deltaSeconds?: number): void => {
+    if (renderer) renderer.render(simState, alpha, deltaSeconds);
     else drawFallback(canvas, simState.mode, simState);
   };
+
+  function currentPostFxEnabled(): boolean {
+    return renderer?.postFx.isEnabled() ?? postFxFallbackEnabled;
+  }
+
+  function syncPostFxUi(): void {
+    const fx = renderer?.postFx ?? null;
+    const enabled = fx ? fx.isEnabled() : postFxFallbackEnabled;
+    const autoDisabled = fx?.isAutoDisabled() ?? false;
+    const label = `Post FX: ${enabled ? 'On' : 'Off'}`;
+    for (const button of document.querySelectorAll<HTMLElement>(
+      '[data-postfx-toggle]',
+    )) {
+      button.textContent = label;
+      button.dataset.postfxState = enabled
+        ? autoDisabled
+          ? 'auto-off'
+          : 'on'
+        : 'off';
+      button.setAttribute('aria-pressed', String(enabled));
+      button.setAttribute(
+        'aria-label',
+        enabled ? 'Disable Post FX' : 'Enable Post FX',
+      );
+    }
+    app?.setAttribute('data-postfx', enabled ? 'on' : 'off');
+    app?.setAttribute('data-postfx-auto', String(autoDisabled));
+    document.documentElement.dataset.postfx = enabled ? 'on' : 'off';
+    document.body.dataset.postfx = enabled ? 'on' : 'off';
+    if (canvas) {
+      canvas.dataset.postfx = enabled ? 'on' : 'off';
+      canvas.dataset.postfxAuto = String(autoDisabled);
+      canvas.dataset.postfxAvailable = String(fx?.isAvailable() ?? false);
+    }
+  }
+
+  function setPostFxEnabled(enabled: boolean): boolean {
+    const fx = renderer?.postFx ?? null;
+    if (fx) {
+      fx.setEnabled(enabled);
+      postFxFallbackEnabled = fx.isEnabled();
+    } else {
+      postFxFallbackEnabled = Boolean(enabled);
+    }
+    settings = { ...settings, postFx: postFxFallbackEnabled };
+    saveStore.saveSettings({ postFx: postFxFallbackEnabled });
+    syncPostFxUi();
+    if (renderer) drawFrame();
+    return postFxFallbackEnabled;
+  }
+
+  function togglePostFxEnabled(): boolean {
+    return setPostFxEnabled(!currentPostFxEnabled());
+  }
 
   const setMode = (mode: GameMode): GameMode => {
     simState.mode = mode;
@@ -489,6 +561,24 @@ function boot(): void {
   };
 
   syncModePresentation(simState.mode);
+
+  if (renderer && !renderer.postFx.isAvailable()) {
+    // The composer could not be built on this context: keep the flat renderer
+    // and make the stored setting agree with what is actually on screen.
+    postFxFallbackEnabled = false;
+    settings = { ...settings, postFx: false };
+    saveStore.saveSettings({ postFx: false });
+  }
+  renderer?.postFx.subscribe((change) => {
+    if (change.reason !== 'auto' && change.reason !== 'fallback') return;
+    // Auto-degrade and composer failure both land as a stored opt-out. The
+    // current frame already paints flat, so do not re-enter the renderer here.
+    postFxFallbackEnabled = change.enabled;
+    settings = { ...settings, postFx: change.enabled };
+    saveStore.saveSettings({ postFx: change.enabled });
+    syncPostFxUi();
+  });
+  syncPostFxUi();
 
   const game = new Game({ onChange: () => syncScreens() });
   const keyboard = createKeyboard();
@@ -644,6 +734,11 @@ function boot(): void {
         audio.toggleMuted();
         updateAudioUi();
         break;
+      case 'postfx':
+      case 'post-fx':
+      case 'toggle-postfx':
+        togglePostFxEnabled();
+        break;
       case 'complete':
         game.completeLevel();
         break;
@@ -683,6 +778,7 @@ function boot(): void {
         mode: simState.mode,
         background: background(),
         webgl: renderer !== null,
+        postFx: renderer?.postFx.getState() ?? null,
         audio: audioState,
       });
     }
@@ -697,6 +793,10 @@ function boot(): void {
     app?.setAttribute('data-audio-volume', String(audioState.volume));
     app?.setAttribute('data-audio-started', String(audioState.loopStarted));
     app?.setAttribute('data-audio-unlocked', String(audioState.unlocked));
+    const fx = renderer?.postFx;
+    app?.setAttribute('data-postfx', fx?.isEnabled() ? 'on' : 'off');
+    app?.setAttribute('data-postfx-auto', String(fx?.isAutoDisabled() ?? false));
+    app?.setAttribute('data-postfx-fps', String(fx?.fps ?? 0));
   }
 
   function tick(): void {
@@ -791,6 +891,21 @@ function boot(): void {
       get bg(): string {
         return background();
       },
+      get postFx(): PostFx | null {
+        return renderer?.postFx ?? null;
+      },
+      get postFX(): PostFx | null {
+        return renderer?.postFx ?? null;
+      },
+      get fx(): PostFx | null {
+        return renderer?.postFx ?? null;
+      },
+      get postFxEnabled(): boolean {
+        return currentPostFxEnabled();
+      },
+      get postFxAutoDisabled(): boolean {
+        return renderer?.postFx.isAutoDisabled() ?? false;
+      },
       press(key: string): HalfLightDebugApi {
         keyboard.press(key);
         return this;
@@ -825,6 +940,18 @@ function boot(): void {
       setMode,
       toggleMode(): GameMode {
         return setMode(simState.mode === 'day' ? 'night' : 'day');
+      },
+      getPostFx(): PostFx | null {
+        return renderer?.postFx ?? null;
+      },
+      getPostFxState(): PostFxDebugState | null {
+        return renderer?.postFx.getState(renderer.info.render.calls) ?? null;
+      },
+      setPostFx(enabled: boolean): boolean {
+        return setPostFxEnabled(enabled);
+      },
+      togglePostFx(): boolean {
+        return togglePostFxEnabled();
       },
       setPlayer(x: number, y: number): void {
         simState.persistent.player.x = x;
@@ -925,6 +1052,14 @@ function boot(): void {
   globals.trailColorRgb = trailColorRgb;
   globals.trailColorForAgeTicks = trailColorForAgeTicks;
   globals.getPalette = getPalette;
+  const sharedPostFx = renderer?.postFx ?? null;
+  globals.postFx = sharedPostFx;
+  globals.postFX = sharedPostFx;
+  globals.__postFx = sharedPostFx;
+  globals.halfLightPostFx = sharedPostFx;
+  globals.setPostFx = setPostFxEnabled;
+  globals.setPostFX = setPostFxEnabled;
+  globals.togglePostFx = togglePostFxEnabled;
   globals.renderer = renderer;
   globals.scene = renderer?.scene ?? null;
   globals.camera = renderer?.camera ?? null;
@@ -936,6 +1071,9 @@ function boot(): void {
   debugWindow.__halfLight = rendererApi;
   debugWindow.__HALF_LIGHT__ = rendererApi;
   debugWindow.halfLight = shellApi;
+  debugWindow.__postFx = sharedPostFx;
+  debugWindow.postFx = sharedPostFx;
+  debugWindow.halfLightPostFx = sharedPostFx;
 
   renderGrid();
   syncScreens();
