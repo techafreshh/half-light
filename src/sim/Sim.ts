@@ -108,6 +108,14 @@ export class Sim {
     return this.state.persistent.player;
   }
 
+  get playerState(): PlayerState {
+    return this.state.persistent.player;
+  }
+
+  get persistent() {
+    return this.state.persistent;
+  }
+
   get mode(): GameMode {
     return this.state.mode;
   }
@@ -148,8 +156,6 @@ export class Sim {
     const player = this.state.persistent.player;
     const events: SimEvent[] = [];
     const wasGrounded = player.grounded;
-    const preSwapVx = player.vx;
-    const preSwapVy = player.vy;
 
     if (player.swapCooldownTicks > 0) player.swapCooldownTicks -= 1;
 
@@ -163,20 +169,12 @@ export class Sim {
       events.push(nextMode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
 
-    const result = stepPlayer(
-      player,
-      frame,
-      this.world,
-      this.state.mode,
-    );
-
-    if (swapped) {
-      // The swap itself must not alter velocity. Keeping the pre-tick vertical
-      // speed makes the swap tick exactly velocity-neutral, as the contract
-      // requires; a jump on the same tick still wins.
-      player.vx = preSwapVx;
-      if (!result.jumped) player.vy = preSwapVy;
-    }
+    // stepPlayer restores the pre-tick velocity on an accepted swap (unless a
+    // jump fires), so the swap tick is exactly velocity-neutral.
+    const result = stepPlayer(player, frame, this.world, {
+      mode: this.state.mode,
+      swapAccepted: swapped,
+    });
 
     if (result.jumped) events.push('Jumped');
     if (result.landed && !wasGrounded) events.push('Landed');

@@ -46,6 +46,7 @@ export { playerAabb, PLAYER_WIDTH, PLAYER_HEIGHT };
 export interface PlayerTickResult {
   jumped: boolean;
   landed: boolean;
+  swapped: boolean;
   grounded: boolean;
   hitX: boolean;
   hitY: boolean;
@@ -56,23 +57,46 @@ export interface PlayerStepOptions {
   world?: World;
   mode?: GameMode;
   dt?: number;
+  /**
+   * Set by `Sim`, which owns the mode flip and cooldown bookkeeping: whether
+   * this tick's swap press was accepted. When omitted, `stepPlayer` manages
+   * the swap cooldown itself from `PlayerState.swapCooldownTicks`.
+   */
+  swapAccepted?: boolean;
 }
 
 const FALLBACK_WORLD = new World();
 
-/** Missing held-state on a press defaults to held so a bare press is a hop. */
+function signAxis(value: unknown): MoveAxis {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value > 0
+      ? 1
+      : value < 0
+        ? -1
+        : 0
+    : 0;
+}
+
+/**
+ * Missing held-state on a press defaults to held so a bare press is a hop.
+ * Canonical `InputFrame` fields win; `moveX`/`axis`, `left`/`right`, `jump`
+ * and `swap` aliases are accepted for hand-built frames.
+ */
 export function normalizeInput(
   input: InputFrame | Partial<InputFrame> = {},
 ): InputFrame {
-  const move: MoveAxis =
-    input.move === 1 || input.move === -1 ? input.move : 0;
-  const jumpPressed = Boolean(input.jumpPressed);
+  const raw = input as Partial<InputFrame> & Record<string, unknown>;
+  let move: MoveAxis = signAxis(raw.move);
+  if (move === 0) move = signAxis(raw.moveX) || signAxis(raw.axis);
+  if (move === 0 && raw.right) move = 1;
+  if (move === 0 && raw.left) move = -1;
+  const jumpPressed = Boolean(raw.jumpPressed ?? raw.jump);
   return {
     move,
     jumpPressed,
     jumpHeld:
-      input.jumpHeld === undefined ? jumpPressed : Boolean(input.jumpHeld),
-    swapPressed: Boolean(input.swapPressed),
+      raw.jumpHeld === undefined ? jumpPressed : Boolean(raw.jumpHeld),
+    swapPressed: Boolean(raw.swapPressed ?? raw.swap),
   };
 }
 
@@ -90,35 +114,49 @@ function approach(current: number, target: number, maxDelta: number): number {
 
 function resolveStepWorld(
   worldOrOptions?: World | PlayerStepOptions | GameMode | number,
-  modeOrDt?: GameMode | number,
+  modeOrDt?: GameMode | number | PlayerStepOptions,
   maybeDt?: number,
-): { world: World; mode: GameMode; dt: number } {
+): { world: World; mode: GameMode; dt: number; swapAccepted?: boolean } {
   let world: World | undefined;
   let mode: GameMode = 'day';
   let dt = SIM_TICK_SECONDS;
+  let swapAccepted: boolean | undefined;
 
   if (worldOrOptions instanceof World) {
     world = worldOrOptions;
     if (typeof modeOrDt === 'string') mode = modeOrDt;
     else if (typeof modeOrDt === 'number') dt = modeOrDt;
+    else if (modeOrDt && typeof modeOrDt === 'object') {
+      mode = modeOrDt.mode ?? mode;
+      dt = modeOrDt.dt ?? dt;
+      swapAccepted = modeOrDt.swapAccepted;
+    }
     if (typeof maybeDt === 'number') dt = maybeDt;
   } else if (typeof worldOrOptions === 'string') {
     mode = worldOrOptions;
     if (typeof modeOrDt === 'number') dt = modeOrDt;
+    else if (modeOrDt && typeof modeOrDt === 'object') swapAccepted = modeOrDt.swapAccepted;
   } else if (typeof worldOrOptions === 'number') {
     dt = worldOrOptions;
     if (typeof modeOrDt === 'string') mode = modeOrDt;
+    else if (modeOrDt && typeof modeOrDt === 'object') swapAccepted = modeOrDt.swapAccepted;
   } else if (worldOrOptions && typeof worldOrOptions === 'object') {
     world = worldOrOptions.world;
     mode = worldOrOptions.mode ?? 'day';
     dt = worldOrOptions.dt ?? SIM_TICK_SECONDS;
+    swapAccepted = worldOrOptions.swapAccepted;
   }
 
   return {
     world: world ?? FALLBACK_WORLD,
     mode,
+    swapAccepted,
     dt: Number.isFinite(dt) && dt > 0 ? dt : SIM_TICK_SECONDS,
   };
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 /**
@@ -129,16 +167,40 @@ export function stepPlayer(
   state: PlayerState,
   input: InputFrame | Partial<InputFrame> = {},
   worldOrOptions?: World | PlayerStepOptions | GameMode | number,
-  modeOrDt?: GameMode | number,
+  modeOrDt?: GameMode | number | PlayerStepOptions,
   maybeDt?: number,
 ): PlayerTickResult {
   const frame = normalizeInput(input);
-  const { world, mode, dt } = resolveStepWorld(
+  const { world, mode, dt, swapAccepted } = resolveStepWorld(
     worldOrOptions,
     modeOrDt,
     maybeDt,
   );
+  // Hand-built states may omit the tick counters; defaults keep comparisons
+  // from degenerating (undefined <= 0 is false and would phantom-jump).
+  state.x = finiteOr(state.x, 0);
+  state.y = finiteOr(state.y, 0);
+  state.vx = finiteOr(state.vx, 0);
+  state.vy = finiteOr(state.vy, 0);
+  state.grounded = Boolean(state.grounded);
+  state.facing = state.facing === -1 ? -1 : 1;
+  state.coyoteTicks = Math.max(0, Math.floor(finiteOr(state.coyoteTicks, 0)));
+  state.jumpBufferTicks = Math.max(0, Math.floor(finiteOr(state.jumpBufferTicks, 0)));
+  state.swapCooldownTicks = Math.max(0, Math.floor(finiteOr(state.swapCooldownTicks, 0)));
   const wasGrounded = state.grounded;
+  const preTickVx = state.vx;
+  const preTickVy = state.vy;
+
+  let swapped = false;
+  if (swapAccepted !== undefined) {
+    swapped = swapAccepted;
+  } else {
+    if (state.swapCooldownTicks > 0) state.swapCooldownTicks -= 1;
+    if (frame.swapPressed && state.swapCooldownTicks === 0) {
+      swapped = true;
+      state.swapCooldownTicks = SWAP_COOLDOWN_TICKS;
+    }
+  }
 
   if (state.grounded) state.coyoteTicks = COYOTE_TICKS;
   if (frame.jumpPressed) state.jumpBufferTicks = JUMP_BUFFER_TICKS;
@@ -189,6 +251,12 @@ export function stepPlayer(
     state.vy = Math.min(state.vy, JUMP_CUT_SPEED);
   }
 
+  // An accepted swap preserves velocity exactly; a jump on the same tick wins.
+  if (swapped && !jumped) {
+    state.vx = preTickVx;
+    state.vy = preTickVy;
+  }
+
   if (state.grounded) state.coyoteTicks = COYOTE_TICKS;
   else if (state.coyoteTicks > 0) state.coyoteTicks -= 1;
   if (state.jumpBufferTicks > 0) state.jumpBufferTicks -= 1;
@@ -196,6 +264,7 @@ export function stepPlayer(
   return {
     jumped,
     landed,
+    swapped,
     grounded: state.grounded,
     hitX: collision.hitX,
     hitY: collision.hitY,
@@ -205,22 +274,21 @@ export function stepPlayer(
 
 /**
  * Stateful convenience wrapper for tests and isolated physics probes. `Sim`
- * owns mode and swap cooldown; this class is just the player slice.
+ * remains the authority for the shared Day/Night mode; this class tracks its
+ * own mode so standalone swap ticks emit the same events.
  */
 export class Player {
   readonly state: PlayerState;
+  mode: GameMode = 'day';
 
   constructor(state: Partial<PlayerState> | PlayerState = {}) {
-    this.state =
-      'x' in state && 'y' in state
-        ? (state as PlayerState)
-        : createInitialPlayerState(state);
+    this.state = createInitialPlayerState(state);
   }
 
   tick(
     input: InputFrame | Partial<InputFrame> = {},
     worldOrOptions?: World | PlayerStepOptions | GameMode | number,
-    modeOrDt?: GameMode | number,
+    modeOrDt?: GameMode | number | PlayerStepOptions,
     maybeDt?: number,
   ): SimEvent[] {
     const result = stepPlayer(
@@ -231,6 +299,10 @@ export class Player {
       maybeDt,
     );
     const events: SimEvent[] = [];
+    if (result.swapped) {
+      this.mode = this.mode === 'day' ? 'night' : 'day';
+      events.push(this.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
+    }
     if (result.jumped) events.push('Jumped');
     if (result.landed) events.push('Landed');
     return events;
@@ -239,7 +311,7 @@ export class Player {
   step(
     input: InputFrame | Partial<InputFrame> = {},
     worldOrOptions?: World | PlayerStepOptions | GameMode | number,
-    modeOrDt?: GameMode | number,
+    modeOrDt?: GameMode | number | PlayerStepOptions,
     maybeDt?: number,
   ): SimEvent[] {
     return this.tick(input, worldOrOptions, modeOrDt, maybeDt);

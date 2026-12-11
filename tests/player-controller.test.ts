@@ -13,6 +13,10 @@ import {
   PLAYER_WIDTH,
   RUN_SPEED,
   SWAP_COOLDOWN_TICKS,
+  Player,
+  normalizeInput,
+  stepPlayer,
+  type PlayerState,
 } from '../src/sim/Player.ts';
 import {
   World,
@@ -168,6 +172,51 @@ test('mode-specific solids only collide in their layer', () => {
   assert.equal(world.solidAt(2.5, 0.5, 'night'), true);
   assert.equal(world.getSolids('day').length, 1);
   assert.equal(world.getSolids('night').length, 1);
+});
+
+test('standalone Player preserves velocity on swap and honours cooldown', () => {
+  const player = new Player({ x: 0, y: 5, vx: 3, vy: 4, grounded: false });
+  const events = player.tick({ swapPressed: true });
+  assert.ok(events.includes('SwappedNight'));
+  assert.equal(player.mode, 'night');
+  assert.equal(player.state.vx, 3);
+  assert.equal(player.state.vy, 4);
+
+  for (let tick = 0; tick < 4; tick += 1) player.tick({ swapPressed: true });
+  assert.equal(player.mode, 'night', 'swap inside cooldown must be ignored');
+
+  const second = player.tick({ swapPressed: true });
+  assert.ok(second.includes('SwappedDay'));
+  assert.equal(player.mode, 'day');
+});
+
+test('stepPlayer tolerates hand-built states missing tick counters', () => {
+  const state = { x: 0, y: 5, vx: 3, vy: 4, grounded: false } as PlayerState;
+  const result = stepPlayer(state, { swapPressed: true });
+  assert.equal(result.swapped, true);
+  assert.equal(result.jumped, false, 'missing counters must not phantom-jump');
+  assert.equal(state.vx, 3);
+  assert.equal(state.vy, 4);
+  assert.equal(state.swapCooldownTicks, SWAP_COOLDOWN_TICKS);
+});
+
+test('normalizeInput accepts moveX/left/right/jump/swap aliases', () => {
+  assert.deepEqual(normalizeInput({ moveX: 2 } as never), {
+    move: 1,
+    jumpPressed: false,
+    jumpHeld: false,
+    swapPressed: false,
+  });
+  assert.equal(normalizeInput({ left: true } as never).move, -1);
+  assert.equal(normalizeInput({ right: true } as never).move, 1);
+  assert.deepEqual(normalizeInput({ jump: true, swap: true } as never), {
+    move: 0,
+    jumpPressed: true,
+    jumpHeld: true,
+    swapPressed: true,
+  });
+  // Canonical fields still win over aliases.
+  assert.equal(normalizeInput({ move: -1, right: true } as never).move, -1);
 });
 
 test('sim files never call Math.random', () => {
