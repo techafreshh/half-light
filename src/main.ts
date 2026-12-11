@@ -356,15 +356,15 @@ function boot(): void {
   function updateDebug(sample: KeyboardSample): void {
     const debugElement = document.querySelector<HTMLElement>('#game-debug');
     if (debugElement) {
-      // The recent tail keeps a one-tick tap (e.g. a quick ArrowRight or
-      // Shift) readable after the sampler has already moved past it.
+      // Keep the whole capped history so a one-tick tap (e.g. a quick
+      // ArrowRight or Shift) stays inspectable regardless of read latency.
       debugElement.textContent = JSON.stringify({
         tick: tickCount,
         state: game.state,
         frame: sample.frame,
         pausePressed: sample.pausePressed,
         restartPressed: sample.restartPressed,
-        recentFrames: history.slice(-12),
+        recentFrames: history,
       });
     }
     app?.setAttribute('data-tick', String(tickCount));
