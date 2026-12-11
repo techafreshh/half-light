@@ -1,0 +1,320 @@
+import type { LevelDef, LevelMode, SolidDef, Vec2 } from '../levels/types.ts';
+import type { GameMode, PlayerState } from './types.ts';
+
+/**
+ * Player collision box in tile units. The sim's `PlayerState.x/y` is the centre
+ * of this box; level rects keep their bottom-left `x/y` convention.
+ */
+export const PLAYER_WIDTH = 0.7;
+export const PLAYER_HEIGHT = 1;
+
+/** Collision box with a bottom-left origin, matching authored level rects. */
+export interface Aabb {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CollisionResult {
+  hitX: boolean;
+  hitY: boolean;
+  grounded: boolean;
+  ceiling: boolean;
+}
+
+export type LevelInput =
+  | Partial<LevelDef>
+  | readonly SolidDef[]
+  | World
+  | null
+  | undefined;
+
+export interface FlatLevelOptions {
+  id?: string;
+  name?: string;
+  /** Total ground width in tiles, centred on x = 0. */
+  width?: number;
+  /** Top surface of the flat ground. */
+  groundTop?: number;
+  groundThickness?: number;
+  spawn?: Vec2;
+  goal?: Vec2;
+  mode?: LevelMode;
+}
+
+const DEFAULT_GROUND_WIDTH = 200;
+const GROUND_PROBE = 0.02;
+const EPSILON = 1e-9;
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeSolid(solid: SolidDef): SolidDef | null {
+  const width = finite(solid.width, 0);
+  const height = finite(solid.height, 0);
+  if (width <= 0 || height <= 0) return null;
+  const mode = solid.mode;
+  return {
+    x: finite(solid.x, 0),
+    y: finite(solid.y, 0),
+    width,
+    height,
+    ...(mode === 'day' || mode === 'night' || mode === 'both'
+      ? { mode }
+      : {}),
+  };
+}
+
+function defaultSpawn(solids: SolidDef[]): Vec2 {
+  let top = -Infinity;
+  for (const solid of solids) {
+    const spansOrigin = solid.x <= 0 && solid.x + solid.width >= 0;
+    if (spansOrigin) top = Math.max(top, solid.y + solid.height);
+  }
+  if (!Number.isFinite(top)) return { x: 0, y: PLAYER_HEIGHT / 2 };
+  return { x: 0, y: top + PLAYER_HEIGHT / 2 };
+}
+
+/**
+ * Fill in omitted level fields so authored modules, partial test fixtures and
+ * the constructor-less sim all produce the same complete LevelDef.
+ */
+export function normalizeLevel(level?: Partial<LevelDef> | null): LevelDef {
+  const input = level ?? {};
+  const solids = Array.isArray(input.solids)
+    ? input.solids
+        .map((solid) => normalizeSolid(solid))
+        .filter((solid): solid is SolidDef => solid !== null)
+    : [];
+  const spawn =
+    input.spawn && Number.isFinite(input.spawn.x) && Number.isFinite(input.spawn.y)
+      ? { x: input.spawn.x, y: input.spawn.y }
+      : defaultSpawn(solids);
+  const goal =
+    input.goal && Number.isFinite(input.goal.x) && Number.isFinite(input.goal.y)
+      ? { x: input.goal.x, y: input.goal.y }
+      : { x: spawn.x + 10, y: spawn.y };
+
+  return {
+    id: typeof input.id === 'string' ? input.id : 'sim-level',
+    name: typeof input.name === 'string' ? input.name : 'Sim level',
+    spawn,
+    goal,
+    solids,
+    movers: Array.isArray(input.movers) ? [...input.movers] : [],
+    crumbles: Array.isArray(input.crumbles) ? [...input.crumbles] : [],
+    enemies: Array.isArray(input.enemies) ? [...input.enemies] : [],
+    emitters: Array.isArray(input.emitters) ? [...input.emitters] : [],
+    sparks: Array.isArray(input.sparks) ? [...input.sparks] : [],
+    checkpoints: Array.isArray(input.checkpoints) ? [...input.checkpoints] : [],
+    ...(input.hints ? { hints: [...input.hints] } : {}),
+    ...(input.narrativeAfter ? { narrativeAfter: input.narrativeAfter } : {}),
+  };
+}
+
+/** Default headless proving ground: a wide flat floor with room to run. */
+export function createFlatLevel(options: FlatLevelOptions = {}): LevelDef {
+  const width = Math.max(1, options.width ?? DEFAULT_GROUND_WIDTH);
+  const groundTop = options.groundTop ?? 0;
+  const groundThickness = Math.max(0.01, options.groundThickness ?? 1);
+  const mode = options.mode ?? 'both';
+  return normalizeLevel({
+    id: options.id ?? 'sim-flat',
+    name: options.name ?? 'Sim flat',
+    spawn: options.spawn ?? { x: 0, y: groundTop + PLAYER_HEIGHT / 2 },
+    goal: options.goal ?? { x: width / 2 - 2, y: groundTop + PLAYER_HEIGHT / 2 },
+    solids: [
+      {
+        x: -width / 2,
+        y: groundTop - groundThickness,
+        width,
+        height: groundThickness,
+        mode,
+      },
+    ],
+  });
+}
+
+export function createWorld(level?: LevelInput): World {
+  return new World(level);
+}
+
+export function playerAabb(player: PlayerState): Aabb {
+  return {
+    x: player.x - PLAYER_WIDTH / 2,
+    y: player.y - PLAYER_HEIGHT / 2,
+    width: PLAYER_WIDTH,
+    height: PLAYER_HEIGHT,
+  };
+}
+
+export function overlaps(a: Aabb, b: Aabb): boolean {
+  return (
+    a.x + EPSILON < b.x + b.width &&
+    a.x + a.width > b.x + EPSILON &&
+    a.y + EPSILON < b.y + b.height &&
+    a.y + a.height > b.y + EPSILON
+  );
+}
+
+/**
+ * Static geometry plus axis-separated AABB movement. Movers and other dynamic
+ * solids plug in later by contributing rects to `activeSolids`.
+ */
+export class World {
+  readonly level: LevelDef;
+
+  constructor(level?: LevelInput) {
+    if (level instanceof World) {
+      this.level = normalizeLevel(level.level);
+    } else if (Array.isArray(level)) {
+      this.level = normalizeLevel({ solids: [...level] });
+    } else if (level) {
+      this.level = normalizeLevel(level as Partial<LevelDef>);
+    } else {
+      this.level = createFlatLevel();
+    }
+  }
+
+  get solids(): SolidDef[] {
+    return this.level.solids;
+  }
+
+  isActive(solid: SolidDef, mode: GameMode): boolean {
+    const solidMode = solid.mode ?? 'both';
+    return solidMode === 'both' || solidMode === mode;
+  }
+
+  activeSolids(mode: GameMode = 'day'): SolidDef[] {
+    return this.level.solids.filter((solid) => this.isActive(solid, mode));
+  }
+
+  getSolids(mode: GameMode = 'day'): SolidDef[] {
+    return this.activeSolids(mode);
+  }
+
+  solidAt(x: number, y: number, mode: GameMode = 'day'): boolean {
+    return this.activeSolids(mode).some(
+      (solid) =>
+        x >= solid.x &&
+        x <= solid.x + solid.width &&
+        y >= solid.y &&
+        y <= solid.y + solid.height,
+    );
+  }
+
+  collides(rect: Aabb, mode: GameMode = 'day'): boolean {
+    return this.activeSolids(mode).some((solid) => overlaps(rect, solid));
+  }
+
+  overlaps(rect: Aabb, mode: GameMode = 'day'): boolean {
+    return this.collides(rect, mode);
+  }
+
+  isGrounded(
+    player: PlayerState,
+    mode: GameMode = 'day',
+    probe = GROUND_PROBE,
+  ): boolean {
+    const box = playerAabb(player);
+    box.y -= Math.max(0, probe);
+    return this.collides(box, mode);
+  }
+
+  /** Depenetrate a spawned player upward, then establish the grounded flag. */
+  settlePlayer(player: PlayerState, mode: GameMode = 'day'): void {
+    const box = playerAabb(player);
+    let top = -Infinity;
+    for (const solid of this.activeSolids(mode)) {
+      if (!overlaps(box, solid)) continue;
+      const solidMiddle = solid.y + solid.height / 2;
+      if (player.y >= solidMiddle) top = Math.max(top, solid.y + solid.height);
+    }
+    if (Number.isFinite(top)) player.y = top + PLAYER_HEIGHT / 2;
+    player.grounded = this.isGrounded(player, mode);
+    if (player.grounded && player.vy < 0) player.vy = 0;
+  }
+
+  /**
+   * Resolve horizontal movement first, then vertical. Separating the axes stops
+   * a diagonal move from clipping through inside corners at high speed.
+   */
+  moveAabb(
+    body: Aabb,
+    deltaX: number,
+    deltaY: number,
+    mode: GameMode = 'day',
+  ): CollisionResult {
+    const solids = this.activeSolids(mode);
+    let hitX = false;
+    let hitY = false;
+    let grounded = false;
+    let ceiling = false;
+
+    if (deltaX !== 0) {
+      body.x += deltaX;
+      for (const solid of solids) {
+        if (!overlaps(body, solid)) continue;
+        hitX = true;
+        if (deltaX > 0) body.x = Math.min(body.x, solid.x - body.width);
+        else body.x = Math.max(body.x, solid.x + solid.width);
+      }
+    }
+
+    if (deltaY !== 0) {
+      body.y += deltaY;
+      if (deltaY < 0) {
+        let landingTop = -Infinity;
+        for (const solid of solids) {
+          if (!overlaps(body, solid)) continue;
+          landingTop = Math.max(landingTop, solid.y + solid.height);
+        }
+        if (Number.isFinite(landingTop)) {
+          body.y = landingTop;
+          hitY = true;
+          grounded = true;
+        }
+      } else {
+        let ceilingBottom = Infinity;
+        for (const solid of solids) {
+          if (!overlaps(body, solid)) continue;
+          ceilingBottom = Math.min(ceilingBottom, solid.y);
+        }
+        if (Number.isFinite(ceilingBottom)) {
+          body.y = ceilingBottom - body.height;
+          hitY = true;
+          ceiling = true;
+        }
+      }
+    }
+
+    return { hitX, hitY, grounded, ceiling };
+  }
+
+  movePlayer(
+    player: PlayerState,
+    deltaX: number,
+    deltaY: number,
+    mode: GameMode = 'day',
+  ): CollisionResult {
+    const box = playerAabb(player);
+    // A caller may place the player sunk into the floor (e.g. a bottom-left
+    // spawn convention). Lift out upward first, otherwise the horizontal
+    // pass would read the overlap as a wall and eject the player sideways.
+    const centreY = box.y + box.height / 2;
+    for (const solid of this.activeSolids(mode)) {
+      if (!overlaps(box, solid)) continue;
+      if (centreY >= solid.y + solid.height / 2) {
+        box.y = Math.max(box.y, solid.y + solid.height);
+      }
+    }
+    const result = this.moveAabb(box, deltaX, deltaY, mode);
+    player.x = box.x + PLAYER_WIDTH / 2;
+    player.y = box.y + PLAYER_HEIGHT / 2;
+    return result;
+  }
+}
+
+export default World;
