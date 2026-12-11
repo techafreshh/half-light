@@ -26,6 +26,28 @@ test('mulberry32 factory matches the Rng sequence', () => {
   assert.deepEqual(values, rng.take(10));
 });
 
+test('factory sources are callable and expose the object API too', () => {
+  const first = createRng(1234);
+  const second = createRng(1234);
+  assert.equal(typeof first, 'function');
+  const firstValues = Array.from({ length: 10 }, () => first());
+  assert.deepEqual(firstValues, second.take(10));
+
+  const fromMulberry = mulberry32(1234);
+  assert.deepEqual(
+    Array.from({ length: 10 }, () => fromMulberry.next()),
+    new Rng(1234).take(10),
+  );
+});
+
+test('nextInt stays in range and is deterministic per seed', () => {
+  const source = createRng(1234);
+  const ints = Array.from({ length: 100 }, () => source.nextInt(6));
+  assert.ok(ints.every((value) => value >= 0 && value < 6));
+  const again = createRng(1234);
+  assert.deepEqual(ints, Array.from({ length: 100 }, () => again.nextInt(6)));
+});
+
 test('values stay in [0, 1) and different seeds diverge', () => {
   const values = createRng(1234).take(100);
   for (const value of values) {

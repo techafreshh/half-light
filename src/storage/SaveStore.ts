@@ -154,15 +154,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function asNonNegativeInteger(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.max(0, Math.trunc(value));
+  const numeric = typeof value === 'string' ? Number(value) : value;
+  if (typeof numeric !== 'number' || !Number.isFinite(numeric)) return fallback;
+  return Math.max(0, Math.trunc(numeric));
 }
 
 function normalizeProgress(value: unknown): ProgressState {
+  // A bare number/numeric string is tolerated as shorthand for unlockedTo.
+  if (typeof value === 'number' || typeof value === 'string') {
+    return {
+      unlockedTo: Math.max(
+        1,
+        asNonNegativeInteger(value, DEFAULT_PROGRESS.unlockedTo),
+      ),
+      completed: [],
+    };
+  }
   if (!isRecord(value)) return defaultProgress();
   const unlockedTo = Math.max(
     1,
-    asNonNegativeInteger(value.unlockedTo, DEFAULT_PROGRESS.unlockedTo),
+    asNonNegativeInteger(
+      value.unlockedTo ?? value.unlockedLevel ?? value.unlocked,
+      DEFAULT_PROGRESS.unlockedTo,
+    ),
   );
   const completed = Array.isArray(value.completed)
     ? value.completed.filter((id): id is string => typeof id === 'string')
@@ -227,18 +241,25 @@ function normalizeGhost(value: unknown, levelId: string): GhostData | null {
 }
 
 export class SaveStore {
-  private readonly storage: StorageLike;
-  private readonly persistent: boolean;
+  private readonly explicitStorage: StorageLike | null;
+  private readonly fallbackStorage: StorageLike;
 
   constructor(storage?: StorageLike | null) {
-    const resolved = storage ?? resolveDefaultStorage();
-    this.storage = resolved ?? createMemoryStorage();
-    this.persistent = resolved !== null;
+    this.explicitStorage = storage ?? null;
+    this.fallbackStorage = createMemoryStorage();
+  }
+
+  /**
+   * Resolved per access so a store created before localStorage is installed
+   * (tests, late browser setup) still binds to it instead of stale memory.
+   */
+  private get storage(): StorageLike {
+    return this.explicitStorage ?? resolveDefaultStorage() ?? this.fallbackStorage;
   }
 
   /** False when the browser denied localStorage and this store is in-memory. */
   get isPersistent(): boolean {
-    return this.persistent;
+    return this.explicitStorage !== null || resolveDefaultStorage() !== null;
   }
 
   static defaults(): SaveData {
@@ -296,7 +317,22 @@ export class SaveStore {
   }
 
   loadProgress(): ProgressState {
-    return normalizeProgress(this.read(SAVE_KEYS.progress));
+    // Older/foreign writers may have used a whole-save key; accept them only
+    // when the canonical progress key is absent.
+    const raw =
+      this.read(SAVE_KEYS.progress) ??
+      this.read(`${SAVE_PREFIX}save`) ??
+      this.read(`${SAVE_PREFIX}state`) ??
+      this.read(`${SAVE_PREFIX}data`);
+    return normalizeProgress(raw);
+  }
+
+  getProgress(): ProgressState {
+    return this.loadProgress();
+  }
+
+  setProgress(progress: ProgressState): boolean {
+    return this.saveProgress(progress);
   }
 
   saveProgress(progress: ProgressState): boolean {
@@ -319,6 +355,14 @@ export class SaveStore {
     return this.write(SAVE_KEYS.best, normalizeBest(best));
   }
 
+  getSettings(): SettingsState {
+    return this.loadSettings();
+  }
+
+  setSettings(settings: Partial<SettingsState>): boolean {
+    return this.saveSettings(settings);
+  }
+
   loadSettings(): SettingsState {
     return normalizeSettings(this.read(SAVE_KEYS.settings));
   }
@@ -338,6 +382,11 @@ export class SaveStore {
 
   removeGhost(levelId: string): void {
     this.remove(ghostKey(levelId));
+  }
+
+  /** Alias for clearAll, for callers that treat the store as a settings bag. */
+  reset(): void {
+    this.clearAll();
   }
 
   clearAll(): void {
@@ -417,6 +466,9 @@ export const saveStore: SaveStore = getSaveStore();
 export function loadSave(): SaveData {
   return getSaveStore().load();
 }
+
+export const load = loadSave;
+export const getDefaults = defaultSave;
 
 export function loadProgress(): ProgressState {
   return getSaveStore().loadProgress();

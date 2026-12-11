@@ -1,15 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import LoopModule, {
   FIXED_STEP_SECONDS,
+  Loop,
   MAX_FRAME_SECONDS,
   TICK_RATE,
   advanceAccumulator,
+  startLoop,
 } from '../src/game/Loop.ts';
 
 test('the fixed step is exactly 60 Hz', () => {
   assert.equal(TICK_RATE, 60);
   assert.equal(FIXED_STEP_SECONDS, 1 / 60);
+});
+
+test('Loop runtime mirror exposes the starter', () => {
+  assert.equal(Loop.start, startLoop);
+  assert.equal(LoopModule, startLoop);
+  assert.equal(Loop.TICK_RATE, 60);
 });
 
 test('one second of wall time in normal frames produces 60 ticks', () => {

@@ -1,5 +1,6 @@
 export const TICK_RATE = 60;
 export const FIXED_STEP_SECONDS = 1 / TICK_RATE;
+export const FIXED_STEP = FIXED_STEP_SECONDS;
 export const MAX_FRAME_SECONDS = 0.25;
 
 export interface LoopHandlers {
@@ -117,3 +118,13 @@ export function startLoop(
 export function stopLoop(loop: Loop | null | undefined): void {
   loop?.stop();
 }
+
+/** Runtime mirror of the Loop contract; the interface above stays canonical. */
+export const Loop = {
+  start: startLoop,
+  create: startLoop,
+  TICK_RATE,
+  FIXED_STEP_SECONDS,
+} as const;
+
+export default startLoop;

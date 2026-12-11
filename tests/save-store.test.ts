@@ -8,6 +8,7 @@ import SaveStore, {
   createMemoryStorage,
   createSaveStore,
   ghostKey,
+  loadSave,
 } from '../src/storage/SaveStore.ts';
 
 test('clean storage loads unlockedTo 1 without throwing', () => {
@@ -117,6 +118,46 @@ test('generic save writes the provided slices', () => {
   assert.equal(store.loadProgress().unlockedTo, 2);
   assert.equal(store.loadSettings().volume, 0.25);
   assert.equal(store.loadSettings().assist, true);
+});
+
+test('progress falls back to whole-save keys and numeric shorthand', () => {
+  const storage = createMemoryStorage();
+  const store = new SaveStore(storage);
+  storage.setItem('hl:v1:save', JSON.stringify({ unlockedTo: 4 }));
+  assert.equal(store.loadProgress().unlockedTo, 4);
+
+  storage.setItem(SAVE_KEYS.progress, JSON.stringify('3'));
+  assert.deepEqual(store.loadProgress(), { unlockedTo: 3, completed: [] });
+});
+
+test('a store binds to localStorage installed after construction', () => {
+  const stub = createMemoryStorage();
+  stub.setItem(
+    SAVE_KEYS.progress,
+    JSON.stringify({ unlockedTo: 7, completed: ['level-01'] }),
+  );
+  const store = new SaveStore();
+  const globalRecord = globalThis as Record<string, unknown>;
+  const hadLocalStorage = 'localStorage' in globalRecord;
+  const previous = globalRecord.localStorage;
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: stub,
+    configurable: true,
+  });
+  try {
+    assert.equal(store.loadProgress().unlockedTo, 7);
+    assert.equal(loadSave().unlockedTo, 7);
+    assert.equal(store.isPersistent, true);
+  } finally {
+    if (hadLocalStorage) {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: previous,
+        configurable: true,
+      });
+    } else {
+      delete globalRecord.localStorage;
+    }
+  }
 });
 
 test('clearAll removes every versioned key', () => {

@@ -8,7 +8,11 @@ export interface RandomSource {
   nextFloat(): number;
   random(): number;
   nextUint32(): number;
+  /** Integer in [0, maxExclusive), or [min, maxExclusive) with two arguments. */
+  nextInt(first?: number, second?: number): number;
+  range(min: number, maxExclusive: number): number;
   take(count: number): number[];
+  seed(seed: number): void;
   snapshot(): number;
   restore(state: number): void;
   clone(): RandomSource;
@@ -55,6 +59,15 @@ export class Rng implements RandomSource {
   /** Next value as an unsigned 32-bit integer. */
   nextUint32 = (): number => Math.floor(this.next() * UINT32_RANGE) >>> 0;
 
+  nextInt = (first = 1, second?: number): number => {
+    const min = second === undefined ? 0 : Math.trunc(first);
+    const span = Math.max(0, Math.trunc(second === undefined ? first : second) - min);
+    return min + Math.floor(this.next() * span);
+  };
+
+  range = (min: number, maxExclusive: number): number =>
+    this.nextInt(min, maxExclusive);
+
   take = (count: number): number[] => {
     const values: number[] = [];
     const total = Math.max(0, Math.trunc(count));
@@ -78,8 +91,32 @@ export class Rng implements RandomSource {
 /** Alias kept for readers who prefer the generator's name as the class name. */
 export class SeededRng extends Rng {}
 
-export function createRng(seed: number): Rng {
-  return new Rng(seed);
+export const RNG = Rng;
+export const SeededRandom = Rng;
+
+/** A generator usable both as a zero-argument function and as a source object. */
+export type RngSource = RandomSource & Rng & (() => number);
+
+export function createRng(seed: number): RngSource {
+  const source = new Rng(seed);
+  const callable = (() => source.next()) as unknown as RngSource;
+  // Callable sources are also Rng instances for instanceof checks.
+  Object.setPrototypeOf(callable, Rng.prototype);
+  Object.assign(callable, {
+    next: source.next,
+    nextFloat: source.nextFloat,
+    random: source.random,
+    nextUint32: source.nextUint32,
+    nextInt: source.nextInt,
+    range: source.range,
+    take: source.take,
+    seed: source.seed,
+    reseed: source.reseed,
+    snapshot: source.snapshot,
+    restore: source.restore,
+    clone: (): RngSource => createRng(source.snapshot()),
+  });
+  return callable;
 }
 
 export const makeRng = createRng;
@@ -88,10 +125,9 @@ export const createSeededRng = createRng;
 export const seedRng = createRng;
 export const rng = createRng;
 
-/** Mulberry32 as a zero-argument function, for callers that only need values. */
-export function mulberry32(seed: number): () => number {
-  const source = new Rng(seed);
-  return () => source.next();
+/** Mulberry32 as a callable source, for callers that only need values. */
+export function mulberry32(seed: number): RngSource {
+  return createRng(seed);
 }
 
 export const seededRandom = mulberry32;
