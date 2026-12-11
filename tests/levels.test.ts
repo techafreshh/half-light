@@ -5,6 +5,7 @@ import { goalDoorId, isDoorOpen, openDoor } from '../src/entities/Door.ts';
 import { GOAL_HEIGHT, GOAL_WIDTH, goalRect } from '../src/entities/Goal.ts';
 import {
   LEVEL_01_SWAP,
+  LEVEL_06_CANNON,
   LEVEL_COUNT,
   LEVEL_DEFS,
   LEVEL_REGISTRY,
@@ -15,6 +16,8 @@ import {
   isLevelUnlocked,
   level1Swap,
   level01Swap,
+  level06Cannon,
+  level6Cannon,
   nextLevelId,
 } from '../src/levels/index.ts';
 import { isLevelDef, type LevelDef } from '../src/levels/types.ts';
@@ -95,9 +98,18 @@ test('the level registry is ordered 1-10 with linear locks', () => {
   assert.equal(level1Swap, level01Swap);
   assert.equal(LEVEL_01_SWAP, level01Swap);
 
-  for (const entry of LEVEL_REGISTRY.slice(1)) {
-    assert.equal(entry.def, null, `${entry.id} has no authored def yet`);
+  const authoredLevels = new Set([1, 6]);
+  for (const entry of LEVEL_REGISTRY) {
+    assert.equal(
+      entry.def === null,
+      !authoredLevels.has(entry.level),
+      `${entry.id} authored state`,
+    );
   }
+  assert.equal(getLevelDef(6), level06Cannon);
+  assert.equal(getLevelDef('level-06-the-cannon'), level06Cannon);
+  assert.equal(level6Cannon, level06Cannon);
+  assert.equal(LEVEL_06_CANNON, level06Cannon);
   assert.deepEqual(LEVEL_DEFS, LEVEL_REGISTRY.map((entry) => entry.def));
   assert.equal(getLevelEntry(0), null);
   assert.equal(getLevelEntry(11), null);
