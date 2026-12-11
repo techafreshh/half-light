@@ -169,6 +169,11 @@
         cursor: pointer;
       }
 
+      .title-volume {
+        width: min(20rem, 80vw);
+        margin-top: 0.9rem;
+      }
+
       .button {
         appearance: none;
         border: 2px solid var(--ink);
@@ -426,7 +431,29 @@
           <div class="title-actions">
             <button type="button" class="button" data-title-action="continue">Continue</button>
             <button type="button" class="button button-quiet" data-title-action="grid">Grid</button>
+            <button
+              type="button"
+              class="button button-quiet"
+              data-game-action="mute"
+              data-audio-action="mute"
+              aria-pressed="false"
+              aria-label="Mute audio"
+            >
+              Mute
+            </button>
           </div>
+          <label class="volume-control title-volume" for="title-audio-volume">
+            <span>Volume</span>
+            <input
+              id="title-audio-volume"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value="1"
+              data-audio-volume
+            />
+          </label>
         </section>
 
         <section

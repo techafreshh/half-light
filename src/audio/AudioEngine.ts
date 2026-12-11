@@ -123,6 +123,10 @@ export interface AudioDebugState {
   readonly sfxLog: readonly SfxTrigger[];
   readonly sourcesStarted: number;
   readonly lastSwapLatencyMs: number | null;
+  /** First 1000 Day samples (channel 0); reversed counterpart below. */
+  readonly daySamples: readonly number[];
+  /** First 1000 Night samples; entry i is Day sample length-1-i. */
+  readonly nightSamples: readonly number[];
 }
 
 export interface AudioEngineOptions {
@@ -915,6 +919,9 @@ export class AudioEngine {
       return false;
     }
     this.unlockedValue = true;
+    // Unlocking is the gesture entry point, so it also marks audio as
+    // wanted: callers that only unlock (no separate start) still get the loop.
+    this.startedValue = true;
     if (context.state === 'suspended' || context.state === 'interrupted') {
       try {
         const resumed = context.resume?.();
@@ -1118,6 +1125,8 @@ export class AudioEngine {
       sfxLog: this.sfxLogValue.slice(),
       sourcesStarted: this.sourcesStarted,
       lastSwapLatencyMs: this.lastSfxMap.swap?.latencyMs ?? null,
+      daySamples: this.getDaySamples(1000),
+      nightSamples: this.getNightSamples(1000),
     };
   }
 

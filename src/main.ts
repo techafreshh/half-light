@@ -513,18 +513,22 @@ function boot(): void {
       '[data-game-action="mute"]',
     );
     for (const muteButton of muteButtons) {
-      muteButton.textContent = state.muted ? 'Unmute' : 'Mute';
+      // Preserve each button's own wording (HUD "Mute" vs pause "Mute audio").
+      const verb = /audio/i.test(muteButton.textContent ?? '') ? ' audio' : '';
+      muteButton.textContent = `${state.muted ? 'Unmute' : 'Mute'}${verb}`;
       muteButton.setAttribute('aria-pressed', String(state.muted));
       muteButton.setAttribute(
         'aria-label',
         state.muted ? 'Unmute audio' : 'Mute audio',
       );
     }
-    const volume = document.querySelector<HTMLInputElement>(
-      '[data-audio-volume]',
-    );
-    if (volume && Number(volume.value) !== state.volume) {
-      volume.value = String(state.volume);
+    // Input-scoped: #app also carries a data-audio-volume state attribute.
+    for (const volume of document.querySelectorAll<HTMLInputElement>(
+      'input[data-audio-volume]',
+    )) {
+      if (Number(volume.value) !== state.volume) {
+        volume.value = String(state.volume);
+      }
     }
   }
 
@@ -724,9 +728,12 @@ function boot(): void {
     ) {
       stepPreview(simState, PREVIEW_LEVEL, sample.frame, previewInput, 1 / 60);
     }
-    if (game.state === 'playing') {
-      if (sample.frame.swapPressed) audio.toggleMode();
-      if (sample.frame.jumpPressed) audio.play('jump');
+    // Swap is a world toggle, not a character action: it flips the loop on
+    // every screen (the title screen advertises SHIFT / X), while jump
+    // stays a playing-only sound.
+    if (sample.frame.swapPressed) audio.toggleMode();
+    if (game.state === 'playing' && sample.frame.jumpPressed) {
+      audio.play('jump');
     }
     updateDebug(sample);
   }

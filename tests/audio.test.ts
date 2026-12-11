@@ -323,6 +323,26 @@ test('mute and volume persist and no source starts before a gesture', () => {
   assert.equal(third.loopStarted, true);
 });
 
+test('unlock alone starts the loop and the debug surface exposes reversed samples', () => {
+  const { engine } = createEngine();
+  engine.unlock();
+  assert.equal(engine.loopStarted, true, 'unlock marks audio as wanted');
+  assert.equal(engine.currentLoopSource?.buffer, engine.dayBuffer);
+
+  const state = engine.debugState();
+  assert.equal(state.daySamples.length, 1000);
+  assert.equal(state.nightSamples.length, 1000);
+  const day = engine.dayLoopData.channels[0]!;
+  for (let index = 0; index < 1000; index += 1) {
+    assert.equal(state.daySamples[index], day[index]);
+    assert.equal(
+      state.nightSamples[index],
+      day[day.length - 1 - index],
+      `debug sample ${index}`,
+    );
+  }
+});
+
 test('every synth SFX exists and sim events route to the right clip', () => {
   const { engine } = createEngine();
   engine.unlock();
