@@ -16,10 +16,10 @@ import type { GameMode, SimState } from '../sim/types';
 import {
   PALETTES,
   TRAIL_FRESH_COLOR,
-  TRAIL_HOT_SECONDS,
   TRAIL_MAX_AGE_SECONDS,
   TRAIL_SAMPLE_TICKS,
   trailColor,
+  trailColorBanded,
 } from './Palette';
 import type { Palette } from './Palette';
 import {
@@ -58,8 +58,11 @@ interface TrailNode {
 const MAX_TRAIL_POINTS_PER_SERIES = 120;
 const MAX_TRAIL_VERTICES = 8192;
 /** Half thickness of a trail ribbon in tile units. */
-const TRAIL_HALF_WIDTH_TILES = 0.085;
-const TRAIL_RAMP_STEPS = 64;
+const TRAIL_HALF_WIDTH_TILES = 0.11;
+/** Rendered ramp bands: half-second steps across the five-second hot zone. */
+const TRAIL_RAMP_BANDS = 10;
+/** Longer jumps between samples are teleports, not paths a trail may draw. */
+const MAX_TRAIL_SEGMENT_TILES = 0.9;
 
 export interface RendererOptions {
   /** Vertical span of the orthographic camera in tile units. */
@@ -136,7 +139,10 @@ export class Renderer {
   private pixelRatio = 1;
   private frameCount = 0;
   private lastTrailTick = -1;
-  private trailReferenceTick: number | null = null;
+  private trailMode: GameMode = 'day';
+  private nightAnchorTick = 0;
+  private nightElapsedTicks = 0;
+  private lastSeenTick: number | null = null;
   private playerNdc: NdcPoint = { x: 0, y: 0 };
   private lastState: SimState | null = null;
 
@@ -162,9 +168,8 @@ export class Renderer {
     this.scene.background = new Color(this.palette.background);
     this.camera.position.set(0, 0, 10);
 
-    for (let index = 0; index <= TRAIL_RAMP_STEPS; index += 1) {
-      const age = (index / TRAIL_RAMP_STEPS) * TRAIL_HOT_SECONDS;
-      this.trailRamp.push(new Color(trailColor(age)));
+    for (let band = 0; band <= TRAIL_RAMP_BANDS; band += 1) {
+      this.trailRamp.push(new Color(trailColorBanded(band * 0.5)));
     }
     this.trailGeometry.setAttribute(
       'position',
@@ -211,7 +216,10 @@ export class Renderer {
     this.clearPool(this.sparkVisuals);
     this.trailSeries.clear();
     this.lastTrailTick = -1;
-    this.trailReferenceTick = null;
+    this.trailMode = this.mode;
+    this.nightAnchorTick = 0;
+    this.nightElapsedTicks = 0;
+    this.lastSeenTick = null;
     if (!level) return;
 
     level.solids.forEach((solid, index) => {
@@ -666,24 +674,70 @@ export class Renderer {
     );
   }
 
+  /**
+   * Trail nodes are stamped with history ticks, not render ticks. In Day
+   * the history tick is the sim tick. Entering Night freezes the write
+   * head as the age reference (age = writeHead - snapshotTick) and ticks
+   * elapsed in Night walk the stamp backward from it, so positions the
+   * rewind passes through age exactly like the snapshots they came from.
+   * Recording continues in Night; in Day the stamps simply run forward.
+   */
+  private trailStamp(state: SimState): { stamp: number; reference: number } {
+    const rawTick = state.tick;
+    const previousRawTick = this.lastSeenTick;
+    this.lastSeenTick = rawTick;
+
+    if (state.mode === 'night') {
+      if (this.trailMode !== 'night') {
+        this.nightAnchorTick = rawTick;
+        this.nightElapsedTicks = 0;
+      }
+      if (previousRawTick !== null && rawTick < previousRawTick) {
+        // The sim clock itself retreats in Night (cursor exposed as tick).
+        this.nightElapsedTicks = Math.max(0, this.nightAnchorTick - rawTick);
+      } else if (previousRawTick !== null) {
+        this.nightElapsedTicks += rawTick - previousRawTick;
+      }
+      this.trailMode = 'night';
+      return {
+        stamp: this.nightAnchorTick - this.nightElapsedTicks,
+        reference: this.nightAnchorTick,
+      };
+    }
+
+    if (this.trailMode === 'night') {
+      // Resuming Day truncates the abandoned future: nodes stamped ahead
+      // of the resumed write head belong to a history that never happens.
+      for (const [key, series] of this.trailSeries) {
+        this.trailSeries.set(
+          key,
+          series.filter((node) => node.tick <= rawTick),
+        );
+      }
+    }
+    this.trailMode = 'day';
+    this.nightElapsedTicks = 0;
+    return { stamp: rawTick, reference: rawTick };
+  }
+
   private recordTrail(state: SimState): void {
-    if (state.mode !== 'day') return;
+    const { stamp, reference } = this.trailStamp(state);
     if (state.tick === this.lastTrailTick) return;
     this.lastTrailTick = state.tick;
     if (state.tick % TRAIL_SAMPLE_TICKS !== 0) return;
 
-    const cutoff = state.tick - TRAIL_MAX_AGE_SECONDS * 60;
+    const cutoff = reference - TRAIL_MAX_AGE_SECONDS * 60;
     for (const mover of state.world.movers) {
-      this.pushTrailNode(`mover:${mover.id}`, state.tick, mover.x, mover.y, cutoff);
+      this.pushTrailNode(`mover:${mover.id}`, stamp, mover.x, mover.y, cutoff);
     }
     for (const enemy of state.world.enemies) {
-      this.pushTrailNode(`enemy:${enemy.id}`, state.tick, enemy.x, enemy.y, cutoff);
+      this.pushTrailNode(`enemy:${enemy.id}`, stamp, enemy.x, enemy.y, cutoff);
     }
     for (const projectile of state.world.projectiles) {
       if (!projectile.active) continue;
       this.pushTrailNode(
         `projectile:${projectile.id}`,
-        state.tick,
+        stamp,
         projectile.x,
         projectile.y,
         cutoff,
@@ -709,21 +763,12 @@ export class Renderer {
   }
 
   private buildTrail(state: SimState): void {
-    // Trails render in both modes: in Day they show history ageing toward
-    // the red warning while it is recorded; in Night they are the ghost of
-    // the world state that is currently being replayed backward. Night
-    // freezes ages at the swap tick: the replayed window is the history as
-    // it stood when Night began, so its colours must not keep expiring
-    // while the player stands inside it.
-    let referenceTick = state.tick;
-    if (state.mode === 'night') {
-      if (this.trailReferenceTick === null) {
-        this.trailReferenceTick = state.tick;
-      }
-      referenceTick = this.trailReferenceTick;
-    } else {
-      this.trailReferenceTick = null;
-    }
+    // Ages are measured against the trail clock's reference: the live tick
+    // in Day, the frozen write head in Night. History recorded before a
+    // swap therefore keeps its colours while Night replays it, and Night
+    // stamps keep ageing from the anchor as the cursor retreats.
+    const referenceTick =
+      state.mode === 'night' ? this.nightAnchorTick : state.tick;
     const cutoff = referenceTick - TRAIL_MAX_AGE_SECONDS * 60;
     let vertex = 0;
     for (const series of this.trailSeries.values()) {
@@ -731,6 +776,8 @@ export class Renderer {
         const previous = series[index - 1];
         const current = series[index];
         if (current.tick < cutoff || previous.tick < cutoff) continue;
+        const step = Math.hypot(current.x - previous.x, current.y - previous.y);
+        if (!(step <= MAX_TRAIL_SEGMENT_TILES)) continue;
         if (vertex + 6 > MAX_TRAIL_VERTICES) break;
         const quad = trailSegmentQuad(
           previous.x,
@@ -772,8 +819,11 @@ export class Renderer {
   }
 
   private trailRampColor(ageSeconds: number): Color {
-    const normalized = Math.min(1, Math.max(0, ageSeconds / TRAIL_HOT_SECONDS));
-    return this.trailRamp[Math.round(normalized * TRAIL_RAMP_STEPS)];
+    const banded = Math.min(
+      TRAIL_RAMP_BANDS,
+      Math.max(0, Math.floor(ageSeconds * 2)),
+    );
+    return this.trailRamp[banded];
   }
 }
 

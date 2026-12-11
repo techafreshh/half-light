@@ -155,6 +155,24 @@ export function trailColorForAgeTicks(ageTicks: number): string {
   return trailColor(ageTicks / 60);
 }
 
+/**
+ * Rendered trail colour: the continuous ramp sampled in half-second bands.
+ * A sampled trail pixel must read as one of the canonical ramp colours, so
+ * a fresh segment renders exact mint (not a near-mint blend), mid-age
+ * segments render exact violet, and anything at five seconds or older
+ * renders exact red instead of a gradient nobody can identify at a glance.
+ */
+export function trailColorBanded(ageSeconds: number): string {
+  if (!Number.isFinite(ageSeconds) || ageSeconds <= 0) {
+    return TRAIL_FRESH_COLOR;
+  }
+  const banded = Math.min(
+    TRAIL_HOT_SECONDS,
+    Math.floor(ageSeconds * 2) / 2,
+  );
+  return trailColor(banded);
+}
+
 export function trailColorRgb(ageSeconds: number): Rgb {
   return hexToRgb(trailColor(ageSeconds));
 }

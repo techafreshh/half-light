@@ -15,6 +15,7 @@ import {
   getPalette,
   hexToRgb,
   trailColor,
+  trailColorBanded,
   trailColorForAgeTicks,
   trailColorRgb,
 } from '../src/render/Palette.ts';
@@ -60,6 +61,22 @@ test('trail colours hit mint when fresh and red at five seconds', () => {
   assert.equal(red.r, 1);
   assert.equal(red.g, 59 / 255);
   assert.equal(red.b, 59 / 255);
+});
+
+test('rendered trail colours land on exact mint, violet and red bands', () => {
+  // Fresh history renders exact mint for a full half-second band, not a
+  // near-mint blend a pixel sampler cannot identify.
+  assert.equal(trailColorBanded(0), TRAIL_FRESH_COLOR);
+  assert.equal(trailColorBanded(0.49), TRAIL_FRESH_COLOR);
+  assert.equal(trailColorBanded(2.5), TRAIL_MID_COLOR);
+  assert.equal(trailColorBanded(2.99), TRAIL_MID_COLOR);
+  assert.equal(trailColorBanded(5), TRAIL_OLD_COLOR);
+  assert.equal(trailColorBanded(6), TRAIL_OLD_COLOR);
+  assert.equal(trailColorBanded(-1), TRAIL_FRESH_COLOR);
+  assert.equal(trailColorBanded(Number.NaN), TRAIL_FRESH_COLOR);
+  // Between bands the rendered colour still follows the continuous ramp.
+  assert.equal(trailColorBanded(1), trailColor(1));
+  assert.equal(trailColorBanded(4.4), trailColor(4));
 });
 
 test('trail colours interpolate between mint, violet and red', () => {
