@@ -8,21 +8,80 @@ export const ASSIST_REWIND_CAPACITY = 600;
 export const REWIND_CAPACITY_TICKS = REWIND_CAPACITY;
 export const ASSIST_REWIND_CAPACITY_TICKS = ASSIST_REWIND_CAPACITY;
 
+export interface RewindBufferOptions {
+  capacity?: number;
+  capacityTicks?: number;
+  /** Deepen the ring to the Assist capacity when no explicit capacity wins. */
+  assist?: boolean;
+}
+
+type RewindBufferCapacityArg = number | RewindBufferOptions;
+
+function resolveCapacity(arg: RewindBufferCapacityArg): number {
+  if (typeof arg === 'number') return arg;
+  if (arg !== null && typeof arg === 'object') {
+    return (
+      arg.capacity ??
+      arg.capacityTicks ??
+      (arg.assist ? ASSIST_REWIND_CAPACITY : REWIND_CAPACITY)
+    );
+  }
+  return Number.NaN;
+}
+
 interface RewindFrame {
   tick: number;
   world: RewindableState;
 }
 
+function clonePlainValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(clonePlainValue);
+  if (typeof value === 'object' && value !== null) {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
+      const copy: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        copy[key] = clonePlainValue(entry);
+      }
+      return copy;
+    }
+  }
+  return value;
+}
+
+function cloneEntityList<T>(value: unknown): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => clonePlainValue(entry) as T);
+}
+
 /**
- * Copy every entity so a recorded frame cannot alias the live world. Entity
- * fields are flat by contract, so one spread per entity is a complete snapshot.
+ * The slice a frame may hold. A SimState-shaped value is unwrapped to its
+ * `world`, so player/persistent fields can never enter the ring by accident;
+ * missing entity lists read as empty instead of failing the snapshot.
+ */
+function rewindableSource(state: unknown): Record<string, unknown> {
+  if (typeof state !== 'object' || state === null) return {};
+  const record = state as Record<string, unknown>;
+  if (!Array.isArray(record.movers)) {
+    const world = record.world;
+    if (typeof world === 'object' && world !== null && !Array.isArray(world)) {
+      return world as Record<string, unknown>;
+    }
+  }
+  return record;
+}
+
+/**
+ * Deep-copy every entity so a recorded frame cannot alias the live world,
+ * including any nested plain-data fields beyond the flat contract fields.
  */
 export function cloneRewindableState(state: RewindableState): RewindableState {
+  const source = rewindableSource(state);
   return {
-    movers: state.movers.map((mover) => ({ ...mover })),
-    crumbles: state.crumbles.map((crumble) => ({ ...crumble })),
-    enemies: state.enemies.map((enemy) => ({ ...enemy })),
-    projectiles: state.projectiles.map((projectile) => ({ ...projectile })),
+    movers: cloneEntityList(source.movers),
+    crumbles: cloneEntityList(source.crumbles),
+    enemies: cloneEntityList(source.enemies),
+    projectiles: cloneEntityList(source.projectiles),
   };
 }
 
@@ -43,12 +102,18 @@ export class RewindBuffer {
   private cursorTickValue: number | null = null;
   private hasFrame = false;
 
-  constructor(capacityTicks: number = REWIND_CAPACITY) {
-    if (!Number.isInteger(capacityTicks) || capacityTicks <= 0) {
+  constructor(capacityTicks: RewindBufferCapacityArg = REWIND_CAPACITY) {
+    const capacity = resolveCapacity(capacityTicks);
+    if (!Number.isInteger(capacity) || capacity <= 0) {
       throw new RangeError('RewindBuffer capacity must be a positive integer');
     }
-    this.capacity = capacityTicks;
-    this.frames = new Array<RewindFrame | undefined>(capacityTicks);
+    this.capacity = capacity;
+    this.frames = new Array<RewindFrame | undefined>(capacity);
+  }
+
+  /** Assist-depth ring (600 ticks) without repeating the capacity literal. */
+  static assist(): RewindBuffer {
+    return new RewindBuffer(ASSIST_REWIND_CAPACITY);
   }
 
   /** Tick of the newest recorded frame, or -1 while empty. */
@@ -73,6 +138,23 @@ export class RewindBuffer {
 
   get size(): number {
     return this.hasFrame ? this.headTickValue - this.oldestTickValue + 1 : 0;
+  }
+
+  /** Alias for `size` in the collection vocabulary a ring buffer invites. */
+  get length(): number {
+    return this.size;
+  }
+
+  get head(): number {
+    return this.headTick;
+  }
+
+  get oldest(): number {
+    return this.oldestTick;
+  }
+
+  get cursor(): number {
+    return this.cursorTick;
   }
 
   get isFull(): boolean {
@@ -153,6 +235,11 @@ export class RewindBuffer {
     this.record(state, tick);
   }
 
+  /** Collection-vocabulary alias for `record(state, tick?)`. */
+  push(state: RewindableState, tick?: number): void {
+    this.record(state, tick);
+  }
+
   /**
    * Read the frame at `tick` and move the Night cursor there. Reads older than
    * the ring floor hold at the oldest frame instead of falling out of history.
@@ -182,6 +269,16 @@ export class RewindBuffer {
     return this.readFrame(this.headTickValue);
   }
 
+  /** Alias for entering Night from the Day/Night vocabulary. */
+  enterNight(): RewindableState {
+    return this.beginNight();
+  }
+
+  /** Frame under the Night cursor, without moving it. */
+  current(): RewindableState {
+    return this.readAt(this.cursorTick);
+  }
+
   /**
    * Advance Night by one tick: the read cursor retreats one frame, or holds at
    * the buffer floor once the past has been exhausted.
@@ -194,6 +291,11 @@ export class RewindBuffer {
     const target = Math.max(this.oldestTickValue, current - 1);
     this.cursorTickValue = target;
     return this.readFrame(target);
+  }
+
+  /** Verb alias for one Night step back. */
+  rewind(): RewindableState {
+    return this.stepBack();
   }
 
   /**
@@ -217,8 +319,22 @@ export class RewindBuffer {
     this.resumeFrom(tick);
   }
 
-  /** Ticks behind the write head; the oldest retained frame is capacity - 1. */
-  ageOf(tick: number = this.headTick): number {
+  /** Night -> Day spelled out; same truncation as `resumeFrom`. */
+  resumeDay(tick?: number): void {
+    this.resumeFrom(tick);
+  }
+
+  /** Discard every frame after `tick` so Day resumes on a new branch. */
+  truncate(tick?: number): void {
+    this.resumeFrom(tick);
+  }
+
+  /**
+   * Ticks behind the write head; the oldest retained frame is capacity - 1.
+   * With no argument this is the oldest frame's age, the depth of history
+   * still available to Night.
+   */
+  ageOf(tick: number = this.oldestTick): number {
     if (!this.hasFrame) return 0;
     if (!Number.isInteger(tick)) {
       throw new RangeError('RewindBuffer ticks must be integers');
@@ -271,7 +387,7 @@ export class RewindBuffer {
 }
 
 export function createRewindBuffer(
-  capacityTicks: number = REWIND_CAPACITY,
+  capacityTicks: RewindBufferCapacityArg = REWIND_CAPACITY,
 ): RewindBuffer {
   return new RewindBuffer(capacityTicks);
 }

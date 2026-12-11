@@ -155,6 +155,7 @@ test('400 Day ticks with capacity 360 reports age 359 and keeps last 100 exact',
   assert.equal(buffer.size, 360);
   assert.equal(buffer.isFull, true);
   assert.equal(buffer.ageOf(buffer.oldestTick), 359);
+  assert.equal(buffer.ageOf(), 359);
   assert.equal(buffer.ageOf(buffer.headTick), 0);
 
   for (let tick = 301; tick <= 400; tick += 1) {
@@ -211,6 +212,83 @@ test('snapshots are isolated from live state and only hold rewindable fields', (
 
   snapshot.movers[0].x = -5;
   assert.equal(buffer.readAt(1).movers[0].x, 2);
+});
+
+test('options-object and Assist constructors resolve the same capacities', () => {
+  assert.equal(new RewindBuffer({ capacity: 600 }).capacity, 600);
+  assert.equal(new RewindBuffer({ capacityTicks: 12 }).capacity, 12);
+  assert.equal(new RewindBuffer({ assist: true }).capacity, 600);
+  assert.equal(new RewindBuffer({ assist: true, capacity: 12 }).capacity, 12);
+  assert.equal(RewindBuffer.assist().capacity, ASSIST_REWIND_CAPACITY);
+  assert.throws(() => new RewindBuffer({ capacity: 0 }), RangeError);
+});
+
+test('collection and Day/Night aliases move the same cursor', () => {
+  const buffer = new RewindBuffer(10);
+  const world = createWorld();
+  for (let tick = 1; tick <= 10; tick += 1) {
+    stepWorld(world, inputAt(tick), tick);
+    buffer.push(world, tick);
+  }
+
+  assert.equal(buffer.length, 10);
+  assert.equal(buffer.head, 10);
+  assert.equal(buffer.oldest, 1);
+  assert.deepEqual(buffer.enterNight(), buffer.readAt(10));
+  assert.equal(buffer.cursor, 10);
+  buffer.rewind();
+  buffer.rewind();
+  assert.equal(buffer.cursorTick, 8);
+  assert.deepEqual(buffer.current(), buffer.readAt(8));
+
+  buffer.truncate();
+  assert.equal(buffer.headTick, 8);
+  assert.equal(buffer.hasTick(9), false);
+  buffer.resumeDay();
+  assert.equal(buffer.headTick, 8);
+});
+
+test('a SimState-shaped record unwraps the world and drops persistent fields', () => {
+  const world = createWorld();
+  const simState = {
+    tick: 1,
+    mode: 'day',
+    status: 'playing',
+    world,
+    persistent: {
+      player: { x: 7, y: 9 },
+      collectedSparks: ['spark-a'],
+      openedDoors: ['door-a'],
+      activatedCheckpoints: ['checkpoint-a'],
+      deaths: 2,
+      timerTicks: 5,
+    },
+  } as unknown as RewindableState;
+
+  const buffer = new RewindBuffer(4);
+  buffer.record(simState, 1);
+  const snapshot = buffer.readAt(1);
+  assert.deepEqual(Object.keys(snapshot), [...REWINDABLE_STATE_FIELDS]);
+  assert.equal(snapshot.movers.length, 1);
+  assert.equal('persistent' in snapshot, false);
+});
+
+test('nested plain-data fields are deep-copied, not aliased', () => {
+  const world = {
+    movers: [{ id: 'lift', x: 2, y: 3, meta: { tags: ['a'] } }],
+    crumbles: [],
+    enemies: [],
+    projectiles: [],
+  } as unknown as RewindableState;
+
+  const buffer = new RewindBuffer(4);
+  buffer.record(world, 1);
+  (world.movers[0] as unknown as { meta: { tags: string[] } }).meta.tags.push('b');
+
+  const snapshot = buffer.readAt(1) as unknown as {
+    movers: Array<{ meta: { tags: string[] } }>;
+  };
+  assert.deepEqual(snapshot.movers[0].meta.tags, ['a']);
 });
 
 test('tick-first recording and the default clock agree', () => {
