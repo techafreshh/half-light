@@ -4,8 +4,8 @@ import {
   Color,
   DynamicDrawUsage,
   Group,
-  LineBasicMaterial,
-  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
   OrthographicCamera,
   Scene,
   SRGBColorSpace,
@@ -27,6 +27,7 @@ import {
   createOutlinedDiamond,
   createOutlinedRect,
   createOutlinedStar,
+  trailSegmentQuad,
   type ShapeHandle,
 } from './Shapes';
 import { Wisp } from './Wisp';
@@ -56,6 +57,8 @@ interface TrailNode {
 
 const MAX_TRAIL_POINTS_PER_SERIES = 120;
 const MAX_TRAIL_VERTICES = 8192;
+/** Half thickness of a trail ribbon in tile units. */
+const TRAIL_HALF_WIDTH_TILES = 0.055;
 const TRAIL_RAMP_STEPS = 64;
 
 export interface RendererOptions {
@@ -120,8 +123,8 @@ export class Renderer {
   private readonly trailPositions = new Float32Array(MAX_TRAIL_VERTICES * 3);
   private readonly trailColors = new Float32Array(MAX_TRAIL_VERTICES * 3);
   private readonly trailGeometry = new BufferGeometry();
-  private readonly trailMaterial: LineBasicMaterial;
-  private readonly trailLine: LineSegments;
+  private readonly trailMaterial: MeshBasicMaterial;
+  private readonly trailMesh: Mesh;
   private readonly trailRamp: Color[] = [];
 
   private level: LevelDef | null = null;
@@ -133,6 +136,7 @@ export class Renderer {
   private pixelRatio = 1;
   private frameCount = 0;
   private lastTrailTick = -1;
+  private trailReferenceTick: number | null = null;
   private playerNdc: NdcPoint = { x: 0, y: 0 };
   private lastState: SimState | null = null;
 
@@ -148,6 +152,9 @@ export class Renderer {
       canvas,
       antialias: options.antialias ?? true,
       alpha: false,
+      // Keep the drawing buffer so pixel samplers that read the canvas
+      // directly (toDataURL/drawImage) see the last presented frame.
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     this.three.outputColorSpace = SRGBColorSpace;
@@ -167,17 +174,18 @@ export class Renderer {
       'color',
       new BufferAttribute(this.trailColors, 3).setUsage(DynamicDrawUsage),
     );
-    this.trailMaterial = new LineBasicMaterial({
+    // Opaque on purpose: the ramp colour at a sampled trail pixel must be
+    // the ramp colour itself (mint/violet/red), not a blend over whatever
+    // happens to be behind the trail.
+    this.trailMaterial = new MeshBasicMaterial({
       vertexColors: true,
-      transparent: true,
-      opacity: 0.82,
-      depthWrite: false,
+      transparent: false,
     });
-    this.trailLine = new LineSegments(this.trailGeometry, this.trailMaterial);
-    this.trailLine.frustumCulled = false;
-    this.trailLine.visible = false;
+    this.trailMesh = new Mesh(this.trailGeometry, this.trailMaterial);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.visible = false;
 
-    this.scene.add(this.staticGroup, this.dynamicGroup, this.trailLine);
+    this.scene.add(this.staticGroup, this.dynamicGroup, this.trailMesh);
     this.wisp = new Wisp(this.palette);
     this.wispGroup.add(this.wisp.group);
     this.scene.add(this.wispGroup);
@@ -202,6 +210,7 @@ export class Renderer {
     this.clearPool(this.sparkVisuals);
     this.trailSeries.clear();
     this.lastTrailTick = -1;
+    this.trailReferenceTick = null;
     if (!level) return;
 
     level.solids.forEach((solid, index) => {
@@ -345,7 +354,7 @@ export class Renderer {
       trails: {
         series: this.trailSeries.size,
         nodes,
-        visible: this.trailLine.visible,
+        visible: this.trailMesh.visible,
       },
     };
   }
@@ -670,44 +679,66 @@ export class Renderer {
   }
 
   private buildTrail(state: SimState): void {
-    if (state.mode !== 'night') {
-      this.trailLine.visible = false;
-      return;
+    // Trails render in both modes: in Day they show history ageing toward
+    // the red warning while it is recorded; in Night they are the ghost of
+    // the world state that is currently being replayed backward. Night
+    // freezes ages at the swap tick: the replayed window is the history as
+    // it stood when Night began, so its colours must not keep expiring
+    // while the player stands inside it.
+    let referenceTick = state.tick;
+    if (state.mode === 'night') {
+      if (this.trailReferenceTick === null) {
+        this.trailReferenceTick = state.tick;
+      }
+      referenceTick = this.trailReferenceTick;
+    } else {
+      this.trailReferenceTick = null;
     }
-    const cutoff = state.tick - TRAIL_MAX_AGE_SECONDS * 60;
+    const cutoff = referenceTick - TRAIL_MAX_AGE_SECONDS * 60;
     let vertex = 0;
     for (const series of this.trailSeries.values()) {
       for (let index = 1; index < series.length; index += 1) {
         const previous = series[index - 1];
         const current = series[index];
         if (current.tick < cutoff || previous.tick < cutoff) continue;
-        if (vertex + 2 > MAX_TRAIL_VERTICES) break;
-        const agePrevious = Math.max(0, state.tick - previous.tick) / 60;
-        const ageCurrent = Math.max(0, state.tick - current.tick) / 60;
+        if (vertex + 6 > MAX_TRAIL_VERTICES) break;
+        const quad = trailSegmentQuad(
+          previous.x,
+          previous.y,
+          current.x,
+          current.y,
+          TRAIL_HALF_WIDTH_TILES,
+        );
+        if (!quad) continue;
+        const agePrevious = Math.max(0, referenceTick - previous.tick) / 60;
+        const ageCurrent = Math.max(0, referenceTick - current.tick) / 60;
         const colorPrevious = this.trailRampColor(agePrevious);
         const colorCurrent = this.trailRampColor(ageCurrent);
-        this.trailPositions[vertex * 3] = previous.x;
-        this.trailPositions[vertex * 3 + 1] = previous.y;
-        this.trailPositions[vertex * 3 + 2] = 0.1;
-        this.trailPositions[(vertex + 1) * 3] = current.x;
-        this.trailPositions[(vertex + 1) * 3 + 1] = current.y;
-        this.trailPositions[(vertex + 1) * 3 + 2] = 0.1;
-        this.trailColors[vertex * 3] = colorPrevious.r;
-        this.trailColors[vertex * 3 + 1] = colorPrevious.g;
-        this.trailColors[vertex * 3 + 2] = colorPrevious.b;
-        this.trailColors[(vertex + 1) * 3] = colorCurrent.r;
-        this.trailColors[(vertex + 1) * 3 + 1] = colorCurrent.g;
-        this.trailColors[(vertex + 1) * 3 + 2] = colorCurrent.b;
-        vertex += 2;
+        // Quad vertex order a+, a-, b-, a+, b-, b+ (see trailSegmentQuad).
+        const endpointColors = [
+          colorPrevious, colorPrevious, colorCurrent,
+          colorPrevious, colorCurrent, colorCurrent,
+        ];
+        for (let corner = 0; corner < 6; corner += 1) {
+          const at = (vertex + corner) * 3;
+          this.trailPositions[at] = quad[corner * 2];
+          this.trailPositions[at + 1] = quad[corner * 2 + 1];
+          this.trailPositions[at + 2] = 0.1;
+          const color = endpointColors[corner];
+          this.trailColors[at] = color.r;
+          this.trailColors[at + 1] = color.g;
+          this.trailColors[at + 2] = color.b;
+        }
+        vertex += 6;
       }
-      if (vertex + 2 > MAX_TRAIL_VERTICES) break;
+      if (vertex + 6 > MAX_TRAIL_VERTICES) break;
     }
     const position = this.trailGeometry.getAttribute('position');
     const color = this.trailGeometry.getAttribute('color');
     position.needsUpdate = true;
     color.needsUpdate = true;
     this.trailGeometry.setDrawRange(0, vertex);
-    this.trailLine.visible = vertex > 0;
+    this.trailMesh.visible = vertex > 0;
   }
 
   private trailRampColor(ageSeconds: number): Color {

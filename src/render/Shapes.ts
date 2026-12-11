@@ -247,6 +247,38 @@ export function createOutlinedStar(
   return createOutlinedPolygon(vertices, width, height, style);
 }
 
+/**
+ * Quad for one trail segment, as six xy vertex pairs (two triangles).
+ * Vertex order is a+, a-, b-, a+, b-, b+ so callers can colour the a-side
+ * vertices with the older endpoint colour and the b-side with the newer.
+ * A ribbon (not a 1px line) keeps the age colour readable at any zoom and
+ * gives pixel samplers a solid patch of the exact ramp colour to find.
+ * Returns null for a degenerate segment with no direction to widen along.
+ */
+export function trailSegmentQuad(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  halfWidthTiles: number,
+): number[] | null {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0) || !Number.isFinite(length)) return null;
+  const halfWidth = Math.max(0, halfWidthTiles);
+  const px = (-dy / length) * halfWidth;
+  const py = (dx / length) * halfWidth;
+  return [
+    ax + px, ay + py,
+    ax - px, ay - py,
+    bx - px, by - py,
+    ax + px, ay + py,
+    bx - px, by - py,
+    bx + px, by + py,
+  ];
+}
+
 export function disposeShape(shape: ShapeHandle | null | undefined): void {
   shape?.dispose();
 }
