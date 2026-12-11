@@ -338,6 +338,57 @@ test('Day alone cannot reach the Level 2 goal', () => {
   assert.equal(sim.state.status, 'playing');
 });
 
+test('a late Level 2 swap on a short jump hold still lands and finishes', () => {
+  // Sloppier execution than the canonical tape: jump later off the edge,
+  // hold the jump barely long enough for a full arc, and swap well after
+  // the apex while falling. The rewound platform must still be under the arc.
+  const sim = new Sim(level02Momentum);
+  let jumpHeldTicks = 0;
+  let firstJumpTick = -1;
+  let swapped = false;
+  let landedAfterSwap = false;
+  let secondJump = false;
+  let reached = false;
+  for (let tick = 0; tick < 600; tick += 1) {
+    const player = sim.player;
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    let jumpPressed = false;
+    let swapPressed = false;
+    if (firstJumpTick < 0) {
+      if (player.grounded && player.x > -1.2) {
+        jumpPressed = true;
+        jumpHeldTicks = 10;
+        firstJumpTick = tick;
+      }
+    } else if (!swapped) {
+      if (tick - firstJumpTick >= 25) {
+        swapPressed = true;
+        swapped = true;
+      }
+    } else if (landedAfterSwap && !secondJump && player.grounded) {
+      jumpPressed = true;
+      jumpHeldTicks = 10;
+      secondJump = true;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed,
+    });
+    if (swapped && !landedAfterSwap && events.includes('Landed')) {
+      landedAfterSwap = true;
+    }
+    if (events.includes('GoalReached')) {
+      reached = true;
+      break;
+    }
+  }
+  assert.equal(swapped, true);
+  assert.equal(landedAfterSwap, true, 'the late swap still lands on the platform');
+  assert.equal(reached, true, 'the late-swap line reaches the goal');
+});
+
 test('a missed Level 2 platform falls out instead of stranding the run', () => {
   const sim = new Sim(level02Momentum);
   let died = false;

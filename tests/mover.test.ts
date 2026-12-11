@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   advanceMover,
   createMoverState,
+  createMoverStates,
   moverPeriodTicks,
   moverRect,
   sampleMoverPosition,
+  stepMovers,
 } from '../src/entities/Mover.ts';
 import type { LevelDef, MoverDef } from '../src/levels/types.ts';
 import { Sim } from '../src/sim/Sim.ts';
@@ -167,6 +169,44 @@ test('a mid-air swap with vx 5 keeps vx 5 after the mode change', () => {
   assert.equal(sim.mode, 'night');
   assert.equal(sim.player.vx, 5);
   assert.equal(sim.player.vy, 0);
+});
+
+test('a period authored in ticks resolves instead of the 240-tick default', () => {
+  assert.equal(moverPeriodTicks({ ...slide, periodTicks: 120 }), 120);
+  assert.equal(moverPeriodTicks(slide), 240);
+  assert.deepEqual(createMoverStates({ movers: [slide] }), [
+    createMoverState(slide),
+  ]);
+});
+
+test('stepMovers Day 120 then Night 120 returns to the start within 1e-6', () => {
+  const world = { movers: [createMoverState(slide)] };
+  const level = { movers: [slide] };
+  stepMovers(world, level, { mode: 'day', ticks: 120 });
+  assert.deepEqual(world.movers[0], {
+    id: 'slide',
+    x: 6,
+    y: 1,
+    phaseTicks: 120,
+  });
+  stepMovers(world, level, { mode: 'night', ticks: 120 });
+  assert.ok(Math.abs(world.movers[0].x) <= 1e-6);
+  assert.ok(Math.abs(world.movers[0].y - 1) <= 1e-6);
+  assert.equal(world.movers[0].phaseTicks, 0);
+});
+
+test('a mover list replaced in SimState drives advance and collision', () => {
+  const sim = new Sim(createLevel());
+  sim.state.world.movers = [
+    { id: 'slide', x: 0, y: 1, phaseTicks: 0 },
+  ];
+  for (let tick = 0; tick < 120; tick += 1) sim.tick({});
+  assert.equal(sim.state.world.movers[0].x, 6);
+  assert.equal(sim.world.movers, sim.state.world.movers);
+  assert.equal(
+    sim.world.collides({ x: 6.1, y: 1.1, width: 0.2, height: 0.2 }),
+    true,
+  );
 });
 
 test('respawn restores mover positions and collision follows the restored state', () => {

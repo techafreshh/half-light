@@ -32,7 +32,7 @@ export const level02Momentum: LevelDef = {
   movers: [
     {
       id: 'slide-a',
-      rect: { x: -0.3, y: 0, width: 3.6, height: 0.4 },
+      rect: { x: -0.3, y: 0, width: 4.5, height: 0.4 },
       waypoints: [
         { x: -0.3, y: 0 },
         { x: 7, y: 0 },

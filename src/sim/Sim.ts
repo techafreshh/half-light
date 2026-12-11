@@ -467,6 +467,10 @@ export class Sim {
       events.push(decision.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
 
+    // SimState is the canonical mover list (snapshots, renderer, and debug
+    // reads all use it); keep the collision World's list the same array so
+    // a replaced state list drives collision too.
+    this.world.movers = this.state.world.movers;
     const carryBefore = this.captureMoverCarry(this.state.mode);
 
     // Night restores the world from the ring while the player keeps moving

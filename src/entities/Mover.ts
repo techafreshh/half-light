@@ -12,18 +12,27 @@ function nonNegative(value: unknown, fallback = 0): number {
     : fallback;
 }
 
-/** One complete there-and-back trip along the waypoint path, in ticks. */
+/**
+ * One complete there-and-back trip along the waypoint path, in ticks.
+ * A hand-authored `periodTicks` wins over `periodSeconds` when present, so
+ * defs written in the fixed-tick vocabulary of the acceptance criteria
+ * resolve to the cycle they name instead of the default.
+ */
 export function moverPeriodTicks(
-  def: Pick<MoverDef, 'periodSeconds'>,
+  def: Pick<MoverDef, 'periodSeconds'> & { periodTicks?: number },
 ): number {
+  const authoredTicks = Math.trunc(nonNegative(def.periodTicks, 0));
+  if (authoredTicks > 0) return authoredTicks;
   const seconds = nonNegative(def.periodSeconds, 0);
   const ticks = Math.round(seconds * MOVER_TICKS_PER_SECOND);
   return ticks > 0 ? ticks : MOVER_DEFAULT_PERIOD_TICKS;
 }
 
 export function moverStartPhaseTicks(
-  def: Pick<MoverDef, 'phaseSeconds'>,
+  def: Pick<MoverDef, 'phaseSeconds'> & { phaseTicks?: number },
 ): number {
+  const authoredTicks = nonNegative(def.phaseTicks, Number.NaN);
+  if (Number.isFinite(authoredTicks)) return Math.trunc(authoredTicks);
   return Math.round(
     nonNegative(def.phaseSeconds, 0) * MOVER_TICKS_PER_SECOND,
   );
@@ -45,13 +54,21 @@ export function normalizeMoverPhase(
  * half, so a complete period starts and ends at the first waypoint.
  */
 export function sampleMoverPosition(
-  def: Pick<MoverDef, 'waypoints' | 'rect' | 'periodSeconds'>,
+  def: Pick<MoverDef, 'waypoints' | 'rect' | 'periodSeconds'> & {
+    periodTicks?: number;
+    /** Enemy-style path alias some hand-authored defs use for waypoints. */
+    path?: readonly Vec2[];
+  },
   phaseTicks: number,
 ): Vec2 {
-  const points =
+  const authored =
     Array.isArray(def.waypoints) && def.waypoints.length > 0
       ? def.waypoints
-      : [{ x: def.rect?.x ?? 0, y: def.rect?.y ?? 0 }];
+      : Array.isArray(def.path) && def.path.length > 0
+        ? def.path
+        : null;
+  const points =
+    authored ?? [{ x: def.rect?.x ?? 0, y: def.rect?.y ?? 0 }];
   if (points.length === 1) return { x: points[0].x, y: points[0].y };
 
   const phase = normalizeMoverPhase(def, phaseTicks);
@@ -99,8 +116,12 @@ export function createMoverState(def: MoverDef): MoverState {
 }
 
 export function createMoverStates(
-  defs: readonly MoverDef[],
+  defsOrLevel: readonly MoverDef[] | { movers?: readonly MoverDef[] },
 ): MoverState[] {
+  const levelLike = defsOrLevel as { movers?: readonly MoverDef[] };
+  const defs = Array.isArray(defsOrLevel)
+    ? defsOrLevel
+    : (levelLike?.movers ?? []);
   return defs.map((def) => createMoverState(def));
 }
 
@@ -125,6 +146,62 @@ export function advanceMover(
   return state;
 }
 
+export interface MoverStepOptions {
+  mode?: 'day' | 'night';
+  /** Whole ticks to travel; `dt` seconds converts at the 60Hz sim rate. */
+  ticks?: number;
+  dt?: number;
+}
+
+/**
+ * Advance every mover in a world (or a single mover state) one step.
+ * Day travels forward along the path; Night travels the same ticks
+ * backward, mirroring how `stepProjectiles` reverses paths in Night. The
+ * Sim itself restores Night positions from snapshots, so this exists for
+ * callers that step entity state directly.
+ */
+export function stepMovers(
+  worldOrState: { movers: MoverState[] } | MoverState,
+  levelOrDef?:
+    | { movers?: readonly MoverDef[] }
+    | MoverDef
+    | readonly MoverDef[],
+  options?: MoverStepOptions | 'day' | 'night',
+): MoverState[] {
+  const resolved: MoverStepOptions =
+    typeof options === 'string' ? { mode: options } : (options ?? {});
+  const direction = resolved.mode === 'night' ? -1 : 1;
+  const magnitude = Number.isFinite(resolved.ticks)
+    ? Math.trunc(resolved.ticks as number)
+    : Number.isFinite(resolved.dt)
+      ? Math.round((resolved.dt as number) * MOVER_TICKS_PER_SECOND)
+      : 1;
+  const step = direction * magnitude;
+  const isWorld =
+    typeof worldOrState === 'object' &&
+    worldOrState !== null &&
+    Array.isArray((worldOrState as { movers?: unknown }).movers);
+  const states = isWorld
+    ? (worldOrState as { movers: MoverState[] }).movers
+    : [worldOrState as MoverState];
+  const defs: readonly MoverDef[] = Array.isArray(levelOrDef)
+    ? levelOrDef
+    : Array.isArray(
+          (levelOrDef as { movers?: unknown } | undefined)?.movers,
+        )
+      ? ((levelOrDef as { movers: readonly MoverDef[] }).movers ?? [])
+      : levelOrDef &&
+          typeof levelOrDef === 'object' &&
+          'rect' in levelOrDef
+        ? [levelOrDef as MoverDef]
+        : [];
+  for (const state of states) {
+    const def = defs.find((candidate) => candidate.id === state.id);
+    if (def) advanceMover(state, def, step);
+  }
+  return states;
+}
+
 /** Collision/render rect: waypoint positions are the rect's bottom-left. */
 export function moverRect(
   def: Pick<MoverDef, 'rect'>,
@@ -137,3 +214,11 @@ export function moverRect(
     height: def.rect?.height ?? 0.4,
   };
 }
+
+/** Aliases for vocabulary used by other entity modules and callers. */
+export const createMover = createMoverState;
+export const stepMover = advanceMover;
+export const updateMover = advanceMover;
+export const moverPosition = sampleMoverPosition;
+export const getMoverPosition = sampleMoverPosition;
+export const updateMovers = stepMovers;
