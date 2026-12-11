@@ -1,5 +1,10 @@
 import { defineConfig } from 'vite';
 
+// Hosts and verification harnesses reserve a port and export it as PORT; fall
+// back to Vite's preview default when the variable is absent or unusable.
+const envPort = Number.parseInt(process.env.PORT ?? '', 10);
+const port = Number.isInteger(envPort) && envPort > 0 ? envPort : 4173;
+
 export default defineConfig({
   // The shipped artifact is a plain static folder served from any host.
   build: {
@@ -11,9 +16,10 @@ export default defineConfig({
   // through either 127.0.0.1 or localhost (which can resolve to ::1).
   server: {
     host: true,
+    port,
   },
   preview: {
     host: true,
-    port: 4173,
+    port,
   },
 });
