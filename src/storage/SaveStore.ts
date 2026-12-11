@@ -1,0 +1,489 @@
+/**
+ * Versioned localStorage schema. Bumping the version prefix intentionally
+ * abandons old data rather than migrating: a jam build only ever ships one
+ * schema, and a corrupt/missing value must never prevent boot.
+ */
+export const SAVE_VERSION = 'v1';
+// Keep the prefix literal (not interpolated) so the version bump is explicit.
+export const SAVE_PREFIX = 'hl:v1:';
+
+export const SAVE_KEYS = {
+  progress: `${SAVE_PREFIX}progress`,
+  sparks: `${SAVE_PREFIX}sparks`,
+  best: `${SAVE_PREFIX}best`,
+  settings: `${SAVE_PREFIX}settings`,
+  ghostPrefix: `${SAVE_PREFIX}ghost:`,
+} as const;
+
+export const GHOST_KEY_PREFIX = SAVE_KEYS.ghostPrefix;
+
+export function ghostKey(levelId: string): string {
+  return `${GHOST_KEY_PREFIX}${levelId}`;
+}
+
+export interface ProgressState {
+  unlockedTo: number;
+  completed: string[];
+}
+
+/** Per-level spark bitmask, 0..7 for the three hidden sparks. */
+export type SparksState = Record<string, number>;
+
+export interface BestEntry {
+  timeMs: number;
+  deaths: number;
+  assist: boolean;
+}
+
+export type BestState = Record<string, BestEntry>;
+
+export interface SettingsState {
+  assist: boolean;
+  ghost: boolean;
+  postFx: boolean;
+  muted: boolean;
+  volume: number;
+}
+
+export interface GhostData {
+  levelId: string;
+  timeMs: number;
+  assist?: boolean;
+  /** Quantised [x, y, ...] positions, two numbers per fixed tick. */
+  frames: number[];
+}
+
+/**
+ * Full snapshot returned by `load()`. `unlockedTo`/`completed` mirror
+ * `progress` so callers that only need progression can read it directly.
+ */
+export interface SaveData extends ProgressState {
+  progress: ProgressState;
+  sparks: SparksState;
+  best: BestState;
+  settings: SettingsState;
+}
+
+/** Sparse write accepted by `SaveStore.save`; omitted slices stay untouched. */
+export interface SavePatch {
+  progress?: ProgressState;
+  unlockedTo?: number;
+  completed?: string[];
+  sparks?: SparksState;
+  best?: BestState;
+  settings?: Partial<SettingsState>;
+}
+
+/** The subset of the Storage API the store needs; tests can pass a Map-backed stub. */
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  readonly length?: number;
+  key?(index: number): string | null;
+}
+
+export const DEFAULT_PROGRESS: Readonly<ProgressState> = {
+  unlockedTo: 1,
+  completed: [],
+};
+
+export const DEFAULT_SETTINGS: Readonly<SettingsState> = {
+  assist: false,
+  ghost: true,
+  postFx: true,
+  muted: false,
+  volume: 1,
+};
+
+export function defaultProgress(): ProgressState {
+  return { unlockedTo: DEFAULT_PROGRESS.unlockedTo, completed: [] };
+}
+
+export function defaultSettings(): SettingsState {
+  return { ...DEFAULT_SETTINGS };
+}
+
+export function defaultSave(): SaveData {
+  const progress = defaultProgress();
+  return {
+    ...progress,
+    progress,
+    sparks: {},
+    best: {},
+    settings: defaultSettings(),
+  };
+}
+
+export function createMemoryStorage(): StorageLike {
+  const values = new Map<string, string>();
+  return {
+    get length(): number {
+      return values.size;
+    },
+    getItem(key: string): string | null {
+      return values.get(key) ?? null;
+    },
+    setItem(key: string, value: string): void {
+      values.set(key, value);
+    },
+    removeItem(key: string): void {
+      values.delete(key);
+    },
+    key(index: number): string | null {
+      return Array.from(values.keys())[index] ?? null;
+    },
+  };
+}
+
+function resolveDefaultStorage(): StorageLike | null {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return null;
+    // Touching the API catches browsers that expose localStorage but deny it
+    // (privacy modes); those fall back to the in-memory store.
+    storage.getItem(SAVE_KEYS.progress);
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asNonNegativeInteger(value: unknown, fallback: number): number {
+  const numeric = typeof value === 'string' ? Number(value) : value;
+  if (typeof numeric !== 'number' || !Number.isFinite(numeric)) return fallback;
+  return Math.max(0, Math.trunc(numeric));
+}
+
+function normalizeProgress(value: unknown): ProgressState {
+  // A bare number/numeric string is tolerated as shorthand for unlockedTo.
+  if (typeof value === 'number' || typeof value === 'string') {
+    return {
+      unlockedTo: Math.max(
+        1,
+        asNonNegativeInteger(value, DEFAULT_PROGRESS.unlockedTo),
+      ),
+      completed: [],
+    };
+  }
+  if (!isRecord(value)) return defaultProgress();
+  const unlockedTo = Math.max(
+    1,
+    asNonNegativeInteger(
+      value.unlockedTo ?? value.unlockedLevel ?? value.unlocked,
+      DEFAULT_PROGRESS.unlockedTo,
+    ),
+  );
+  const completed = Array.isArray(value.completed)
+    ? value.completed.filter((id): id is string => typeof id === 'string')
+    : [];
+  return { unlockedTo, completed: Array.from(new Set(completed)) };
+}
+
+function normalizeSparks(value: unknown): SparksState {
+  if (!isRecord(value)) return {};
+  const sparks: SparksState = {};
+  for (const [levelId, raw] of Object.entries(value)) {
+    const mask = asNonNegativeInteger(raw, 0);
+    if (mask > 0) sparks[levelId] = Math.min(mask, 7);
+  }
+  return sparks;
+}
+
+function normalizeBestEntry(value: unknown): BestEntry | null {
+  if (!isRecord(value)) return null;
+  return {
+    timeMs: asNonNegativeInteger(value.timeMs, 0),
+    deaths: asNonNegativeInteger(value.deaths, 0),
+    assist: value.assist === true,
+  };
+}
+
+function normalizeBest(value: unknown): BestState {
+  if (!isRecord(value)) return {};
+  const best: BestState = {};
+  for (const [levelId, raw] of Object.entries(value)) {
+    const entry = normalizeBestEntry(raw);
+    if (entry) best[levelId] = entry;
+  }
+  return best;
+}
+
+function normalizeSettings(value: unknown): SettingsState {
+  if (!isRecord(value)) return defaultSettings();
+  return {
+    assist: typeof value.assist === 'boolean' ? value.assist : DEFAULT_SETTINGS.assist,
+    ghost: typeof value.ghost === 'boolean' ? value.ghost : DEFAULT_SETTINGS.ghost,
+    postFx: typeof value.postFx === 'boolean' ? value.postFx : DEFAULT_SETTINGS.postFx,
+    muted: typeof value.muted === 'boolean' ? value.muted : DEFAULT_SETTINGS.muted,
+    volume:
+      typeof value.volume === 'number' && Number.isFinite(value.volume)
+        ? Math.min(1, Math.max(0, value.volume))
+        : DEFAULT_SETTINGS.volume,
+  };
+}
+
+function normalizeGhost(value: unknown, levelId: string): GhostData | null {
+  if (!isRecord(value) || !Array.isArray(value.frames)) return null;
+  const frames = value.frames.filter(
+    (frame): frame is number => typeof frame === 'number' && Number.isFinite(frame),
+  );
+  return {
+    levelId,
+    timeMs: asNonNegativeInteger(value.timeMs, 0),
+    assist: value.assist === true,
+    frames,
+  };
+}
+
+export class SaveStore {
+  private readonly explicitStorage: StorageLike | null;
+  private readonly fallbackStorage: StorageLike;
+
+  constructor(storage?: StorageLike | null) {
+    this.explicitStorage = storage ?? null;
+    this.fallbackStorage = createMemoryStorage();
+  }
+
+  /**
+   * Resolved per access so a store created before localStorage is installed
+   * (tests, late browser setup) still binds to it instead of stale memory.
+   */
+  private get storage(): StorageLike {
+    return this.explicitStorage ?? resolveDefaultStorage() ?? this.fallbackStorage;
+  }
+
+  /** False when the browser denied localStorage and this store is in-memory. */
+  get isPersistent(): boolean {
+    return this.explicitStorage !== null || resolveDefaultStorage() !== null;
+  }
+
+  static defaults(): SaveData {
+    return defaultSave();
+  }
+
+  static load(storage?: StorageLike | null): SaveData {
+    return new SaveStore(storage).load();
+  }
+
+  static loadProgress(storage?: StorageLike | null): ProgressState {
+    return new SaveStore(storage).loadProgress();
+  }
+
+  static loadSparks(storage?: StorageLike | null): SparksState {
+    return new SaveStore(storage).loadSparks();
+  }
+
+  static loadBest(storage?: StorageLike | null): BestState {
+    return new SaveStore(storage).loadBest();
+  }
+
+  static loadSettings(storage?: StorageLike | null): SettingsState {
+    return new SaveStore(storage).loadSettings();
+  }
+
+  load(): SaveData {
+    const progress = this.loadProgress();
+    return {
+      ...progress,
+      progress,
+      sparks: this.loadSparks(),
+      best: this.loadBest(),
+      settings: this.loadSettings(),
+    };
+  }
+
+  /** Write whichever slices are present; omitted slices are left untouched. */
+  save(data: SavePatch): boolean {
+    let ok = true;
+    if (data.progress) {
+      ok = this.saveProgress(data.progress) && ok;
+    } else if (data.unlockedTo !== undefined || data.completed !== undefined) {
+      const current = this.loadProgress();
+      ok =
+        this.saveProgress({
+          unlockedTo: data.unlockedTo ?? current.unlockedTo,
+          completed: data.completed ?? current.completed,
+        }) && ok;
+    }
+    if (data.sparks) ok = this.saveSparks(data.sparks) && ok;
+    if (data.best) ok = this.saveBest(data.best) && ok;
+    if (data.settings) ok = this.saveSettings(data.settings) && ok;
+    return ok;
+  }
+
+  loadProgress(): ProgressState {
+    // Older/foreign writers may have used a whole-save key; accept them only
+    // when the canonical progress key is absent.
+    const raw =
+      this.read(SAVE_KEYS.progress) ??
+      this.read(`${SAVE_PREFIX}save`) ??
+      this.read(`${SAVE_PREFIX}state`) ??
+      this.read(`${SAVE_PREFIX}data`);
+    return normalizeProgress(raw);
+  }
+
+  getProgress(): ProgressState {
+    return this.loadProgress();
+  }
+
+  setProgress(progress: ProgressState): boolean {
+    return this.saveProgress(progress);
+  }
+
+  saveProgress(progress: ProgressState): boolean {
+    return this.write(SAVE_KEYS.progress, normalizeProgress(progress));
+  }
+
+  loadSparks(): SparksState {
+    return normalizeSparks(this.read(SAVE_KEYS.sparks));
+  }
+
+  saveSparks(sparks: SparksState): boolean {
+    return this.write(SAVE_KEYS.sparks, normalizeSparks(sparks));
+  }
+
+  loadBest(): BestState {
+    return normalizeBest(this.read(SAVE_KEYS.best));
+  }
+
+  saveBest(best: BestState): boolean {
+    return this.write(SAVE_KEYS.best, normalizeBest(best));
+  }
+
+  getSettings(): SettingsState {
+    return this.loadSettings();
+  }
+
+  setSettings(settings: Partial<SettingsState>): boolean {
+    return this.saveSettings(settings);
+  }
+
+  loadSettings(): SettingsState {
+    return normalizeSettings(this.read(SAVE_KEYS.settings));
+  }
+
+  saveSettings(settings: Partial<SettingsState>): boolean {
+    const merged = normalizeSettings({ ...this.loadSettings(), ...settings });
+    return this.write(SAVE_KEYS.settings, merged);
+  }
+
+  loadGhost(levelId: string): GhostData | null {
+    return normalizeGhost(this.read(ghostKey(levelId)), levelId);
+  }
+
+  saveGhost(levelId: string, ghost: Omit<GhostData, 'levelId'>): boolean {
+    return this.write(ghostKey(levelId), { ...ghost, levelId });
+  }
+
+  removeGhost(levelId: string): void {
+    this.remove(ghostKey(levelId));
+  }
+
+  /** Alias for clearAll, for callers that treat the store as a settings bag. */
+  reset(): void {
+    this.clearAll();
+  }
+
+  clearAll(): void {
+    this.remove(SAVE_KEYS.progress);
+    this.remove(SAVE_KEYS.sparks);
+    this.remove(SAVE_KEYS.best);
+    this.remove(SAVE_KEYS.settings);
+    for (const key of this.allKeys()) {
+      if (key.startsWith(SAVE_PREFIX)) this.remove(key);
+    }
+  }
+
+  private read(key: string): unknown {
+    try {
+      const raw = this.storage.getItem(key);
+      if (raw === null) return null;
+      return JSON.parse(raw) as unknown;
+    } catch {
+      // Corrupt JSON, denied storage, or a stale schema all mean "use defaults".
+      return null;
+    }
+  }
+
+  private write(key: string, value: unknown): boolean {
+    try {
+      this.storage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      // Quota or privacy errors degrade to defaults on the next load.
+      return false;
+    }
+  }
+
+  private remove(key: string): void {
+    try {
+      this.storage.removeItem(key);
+    } catch {
+      // A store that cannot remove is still safe to keep using.
+    }
+  }
+
+  private allKeys(): string[] {
+    const keys: string[] = [];
+    try {
+      if (
+        typeof this.storage.key !== 'function' ||
+        this.storage.length === undefined
+      ) {
+        return keys;
+      }
+      const length = this.storage.length;
+      for (let i = 0; i < length; i += 1) {
+        const key = this.storage.key(i);
+        if (key !== null) keys.push(key);
+      }
+    } catch {
+      return [];
+    }
+    return keys;
+  }
+}
+
+export function createSaveStore(storage?: StorageLike | null): SaveStore {
+  return new SaveStore(storage);
+}
+
+let sharedStore: SaveStore | null = null;
+
+export function getSaveStore(): SaveStore {
+  sharedStore ??= new SaveStore();
+  return sharedStore;
+}
+
+/** Module-level store for callers that do not manage their own lifetime. */
+export const saveStore: SaveStore = getSaveStore();
+
+export function loadSave(): SaveData {
+  return getSaveStore().load();
+}
+
+export const load = loadSave;
+export const getDefaults = defaultSave;
+
+export function loadProgress(): ProgressState {
+  return getSaveStore().loadProgress();
+}
+
+export function loadSparks(): SparksState {
+  return getSaveStore().loadSparks();
+}
+
+export function loadBest(): BestState {
+  return getSaveStore().loadBest();
+}
+
+export function loadSettings(): SettingsState {
+  return getSaveStore().loadSettings();
+}
+
+export default SaveStore;
