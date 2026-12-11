@@ -1,0 +1,722 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DynamicDrawUsage,
+  Group,
+  LineBasicMaterial,
+  LineSegments,
+  OrthographicCamera,
+  Scene,
+  SRGBColorSpace,
+  WebGLRenderer,
+} from 'three';
+import type { LevelDef } from '../levels/types';
+import type { GameMode, SimState } from '../sim/types';
+import {
+  PALETTES,
+  TRAIL_FRESH_COLOR,
+  TRAIL_HOT_SECONDS,
+  TRAIL_MAX_AGE_SECONDS,
+  TRAIL_SAMPLE_TICKS,
+  trailColor,
+} from './Palette';
+import type { Palette } from './Palette';
+import {
+  createOutlinedCircle,
+  createOutlinedDiamond,
+  createOutlinedRect,
+  createOutlinedStar,
+  type ShapeHandle,
+} from './Shapes';
+import { Wisp } from './Wisp';
+import {
+  DEFAULT_VIEW_HEIGHT_TILES,
+  computeCameraBounds,
+  worldToNdc,
+  type CameraFraming,
+  type NdcPoint,
+} from './framing';
+
+type ShapeKind = 'mover' | 'crumble' | 'enemy' | 'projectile' | 'spark';
+type SolidMode = 'day' | 'night' | 'both';
+type StaticRole = 'solid' | 'alt' | 'goal';
+
+interface StaticEntry {
+  handle: ShapeHandle;
+  mode: SolidMode;
+  role: StaticRole;
+}
+
+interface TrailNode {
+  tick: number;
+  x: number;
+  y: number;
+}
+
+const MAX_TRAIL_POINTS_PER_SERIES = 120;
+const MAX_TRAIL_VERTICES = 8192;
+const TRAIL_RAMP_STEPS = 64;
+
+export interface RendererOptions {
+  /** Vertical span of the orthographic camera in tile units. */
+  viewHeightTiles?: number;
+  /** Outline thickness in tile units. */
+  outlineTiles?: number;
+  antialias?: boolean;
+  pixelRatio?: number;
+  level?: LevelDef | null;
+}
+
+export interface RendererDebugInfo {
+  mode: GameMode;
+  background: string;
+  sceneBackground: string;
+  palette: Palette;
+  camera: {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    position: { x: number; y: number; z: number };
+  };
+  framing: CameraFraming;
+  player: { x: number; y: number };
+  playerNdc: NdcPoint;
+  size: { width: number; height: number };
+  pixelRatio: number;
+  frames: number;
+  drawCalls: number;
+  level: string | null;
+  trails: { series: number; nodes: number; visible: boolean };
+}
+
+/**
+ * Three.js used strictly as a flat 2D renderer: an orthographic camera framed
+ * in tile units, unlit basic materials, and thick outline meshes. The scene is
+ * rebuilt from SimState every frame and never feeds anything back into it.
+ */
+export class Renderer {
+  readonly scene = new Scene();
+  readonly camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+  readonly three: WebGLRenderer;
+  readonly wisp: Wisp;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly viewHeightTiles: number;
+  private readonly outlineTiles: number;
+  private readonly staticGroup = new Group();
+  private readonly dynamicGroup = new Group();
+  private readonly wispGroup = new Group();
+
+  private readonly staticEntries: StaticEntry[] = [];
+  private readonly moverVisuals = new Map<string, ShapeHandle>();
+  private readonly crumbleVisuals = new Map<string, ShapeHandle>();
+  private readonly enemyVisuals = new Map<string, ShapeHandle>();
+  private readonly projectileVisuals = new Map<string, ShapeHandle>();
+  private readonly sparkVisuals = new Map<string, ShapeHandle>();
+
+  private readonly trailSeries = new Map<string, TrailNode[]>();
+  private readonly trailPositions = new Float32Array(MAX_TRAIL_VERTICES * 3);
+  private readonly trailColors = new Float32Array(MAX_TRAIL_VERTICES * 3);
+  private readonly trailGeometry = new BufferGeometry();
+  private readonly trailMaterial: LineBasicMaterial;
+  private readonly trailLine: LineSegments;
+  private readonly trailRamp: Color[] = [];
+
+  private level: LevelDef | null = null;
+  private mode: GameMode = 'day';
+  private palette: Palette = PALETTES.day;
+  private framing: CameraFraming;
+  private width = 1;
+  private height = 1;
+  private pixelRatio = 1;
+  private frameCount = 0;
+  private lastTrailTick = -1;
+  private playerNdc: NdcPoint = { x: 0, y: 0 };
+  private lastState: SimState | null = null;
+
+  constructor(canvas: HTMLCanvasElement, options: RendererOptions = {}) {
+    this.canvas = canvas;
+    this.viewHeightTiles =
+      options.viewHeightTiles ?? DEFAULT_VIEW_HEIGHT_TILES;
+    this.outlineTiles = options.outlineTiles ?? 0.07;
+    this.framing = computeCameraBounds(this.viewHeightTiles, 1, 1);
+    this.pixelRatio = options.pixelRatio ?? 1;
+
+    this.three = new WebGLRenderer({
+      canvas,
+      antialias: options.antialias ?? true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    this.three.outputColorSpace = SRGBColorSpace;
+    this.three.setClearColor(this.palette.background, 1);
+    this.scene.background = new Color(this.palette.background);
+    this.camera.position.set(0, 0, 10);
+
+    for (let index = 0; index <= TRAIL_RAMP_STEPS; index += 1) {
+      const age = (index / TRAIL_RAMP_STEPS) * TRAIL_HOT_SECONDS;
+      this.trailRamp.push(new Color(trailColor(age)));
+    }
+    this.trailGeometry.setAttribute(
+      'position',
+      new BufferAttribute(this.trailPositions, 3).setUsage(DynamicDrawUsage),
+    );
+    this.trailGeometry.setAttribute(
+      'color',
+      new BufferAttribute(this.trailColors, 3).setUsage(DynamicDrawUsage),
+    );
+    this.trailMaterial = new LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    this.trailLine = new LineSegments(this.trailGeometry, this.trailMaterial);
+    this.trailLine.frustumCulled = false;
+    this.trailLine.visible = false;
+
+    this.scene.add(this.staticGroup, this.dynamicGroup, this.trailLine);
+    this.wisp = new Wisp(this.palette);
+    this.wispGroup.add(this.wisp.group);
+    this.scene.add(this.wispGroup);
+
+    this.resize(
+      canvas.clientWidth || 1,
+      canvas.clientHeight || 1,
+      this.pixelRatio,
+    );
+    if (options.level) this.setLevel(options.level);
+  }
+
+  setLevel(level: LevelDef | null): void {
+    this.level = level;
+    this.clearStatic();
+    this.clearPool(this.moverVisuals);
+    this.clearPool(this.crumbleVisuals);
+    this.clearPool(this.enemyVisuals);
+    this.clearPool(this.projectileVisuals);
+    this.clearPool(this.sparkVisuals);
+    this.trailSeries.clear();
+    this.lastTrailTick = -1;
+    if (!level) return;
+
+    level.solids.forEach((solid, index) => {
+      const role: StaticRole = index % 3 === 2 ? 'alt' : 'solid';
+      const handle = createOutlinedRect(
+        solid.width,
+        solid.height,
+        this.staticStyle(role),
+      );
+      handle.object.position.set(
+        solid.x + solid.width / 2,
+        solid.y + solid.height / 2,
+        0,
+      );
+      this.staticGroup.add(handle.object);
+      this.staticEntries.push({
+        handle,
+        mode: solid.mode ?? 'both',
+        role,
+      });
+    });
+
+    const goal = createOutlinedRect(0.9, 1.8, this.staticStyle('goal'));
+    goal.object.position.set(level.goal.x, level.goal.y, 0.05);
+    this.staticGroup.add(goal.object);
+    this.staticEntries.push({ handle: goal, mode: 'both', role: 'goal' });
+
+    this.syncStaticVisibility();
+  }
+
+  resize(width: number, height: number, pixelRatio = this.pixelRatio): void {
+    this.width = Math.max(1, Math.round(width));
+    this.height = Math.max(1, Math.round(height));
+    this.pixelRatio = Math.max(0.5, Math.min(pixelRatio, 2));
+    this.framing = computeCameraBounds(
+      this.viewHeightTiles,
+      this.width,
+      this.height,
+    );
+    this.camera.left = this.framing.left;
+    this.camera.right = this.framing.right;
+    this.camera.top = this.framing.top;
+    this.camera.bottom = this.framing.bottom;
+    this.camera.updateProjectionMatrix();
+    this.three.setPixelRatio(this.pixelRatio);
+    this.three.setSize(this.width, this.height, false);
+  }
+
+  render(state: SimState, _alpha = 0): void {
+    this.lastState = state;
+    if (state.mode !== this.mode) this.applyMode(state.mode);
+    this.syncStaticVisibility();
+    this.recordTrail(state);
+    this.updateDynamic(state);
+    this.wisp.update(state, 1 / 60);
+    this.updateCamera(state);
+    this.buildTrail(state);
+    this.three.render(this.scene, this.camera);
+    this.frameCount += 1;
+  }
+
+  setMode(mode: GameMode): void {
+    if (mode === this.mode) return;
+    this.applyMode(mode);
+  }
+
+  getMode(): GameMode {
+    return this.mode;
+  }
+
+  /** Common WebGLRenderer surface for probes that reach for the raw renderer. */
+  get domElement(): HTMLCanvasElement {
+    return this.three.domElement;
+  }
+
+  get info(): WebGLRenderer['info'] {
+    return this.three.info;
+  }
+
+  getClearColor(target: Color): Color {
+    return this.three.getClearColor(target);
+  }
+
+  getClearAlpha(): number {
+    return this.three.getClearAlpha();
+  }
+
+  getContext(): WebGL2RenderingContext | WebGLRenderingContext {
+    return this.three.getContext();
+  }
+
+  getBackgroundHex(): string {
+    const background = this.scene.background;
+    if (background instanceof Color) {
+      return `#${background.getHexString(SRGBColorSpace).toUpperCase()}`;
+    }
+    return this.palette.background;
+  }
+
+  getFraming(): CameraFraming {
+    return this.framing;
+  }
+
+  getState(): SimState | null {
+    return this.lastState;
+  }
+
+  getDebugInfo(): RendererDebugInfo {
+    const info = this.three.info.render;
+    let nodes = 0;
+    for (const series of this.trailSeries.values()) nodes += series.length;
+    return {
+      mode: this.mode,
+      background: this.getBackgroundHex(),
+      sceneBackground: this.getBackgroundHex(),
+      palette: this.palette,
+      camera: {
+        left: this.camera.left,
+        right: this.camera.right,
+        top: this.camera.top,
+        bottom: this.camera.bottom,
+        position: {
+          x: this.camera.position.x,
+          y: this.camera.position.y,
+          z: this.camera.position.z,
+        },
+      },
+      framing: this.framing,
+      player: this.lastState
+        ? {
+            x: this.lastState.persistent.player.x,
+            y: this.lastState.persistent.player.y,
+          }
+        : { x: 0, y: 0 },
+      playerNdc: this.playerNdc,
+      size: { width: this.width, height: this.height },
+      pixelRatio: this.pixelRatio,
+      frames: this.frameCount,
+      drawCalls: info.calls,
+      level: this.level?.id ?? null,
+      trails: {
+        series: this.trailSeries.size,
+        nodes,
+        visible: this.trailLine.visible,
+      },
+    };
+  }
+
+  dispose(): void {
+    this.clearStatic();
+    this.clearPool(this.moverVisuals);
+    this.clearPool(this.crumbleVisuals);
+    this.clearPool(this.enemyVisuals);
+    this.clearPool(this.projectileVisuals);
+    this.clearPool(this.sparkVisuals);
+    this.trailGeometry.dispose();
+    this.trailMaterial.dispose();
+    this.wisp.dispose();
+    this.three.dispose();
+  }
+
+  private applyMode(mode: GameMode): void {
+    this.mode = mode;
+    this.palette = PALETTES[mode];
+    const background = new Color(this.palette.background);
+    this.scene.background = background;
+    this.three.setClearColor(background, 1);
+    this.wisp.setMode(mode, this.palette, true);
+    for (const entry of this.staticEntries) {
+      entry.handle.setStyle(this.staticStyle(entry.role));
+    }
+    this.refreshPool(this.moverVisuals, 'mover');
+    this.refreshPool(this.crumbleVisuals, 'crumble');
+    this.refreshPool(this.enemyVisuals, 'enemy');
+    this.refreshPool(this.projectileVisuals, 'projectile');
+    this.refreshPool(this.sparkVisuals, 'spark');
+    this.canvas.dataset.mode = mode;
+    this.canvas.dataset.background = this.palette.background;
+  }
+
+  private updateCamera(state: SimState): void {
+    const player = state.persistent.player;
+    this.camera.position.x = player.x;
+    this.camera.position.y = player.y;
+    this.camera.updateMatrixWorld();
+    this.playerNdc = worldToNdc(
+      player.x,
+      player.y,
+      this.framing,
+      this.camera.position.x,
+      this.camera.position.y,
+    );
+  }
+
+  private syncStaticVisibility(): void {
+    for (const entry of this.staticEntries) {
+      entry.handle.object.visible =
+        entry.mode === 'both' || entry.mode === this.mode;
+    }
+  }
+
+  private staticStyle(role: StaticRole): {
+    fill: string;
+    outline: string;
+    outlineWidth: number;
+  } {
+    return {
+      fill:
+        role === 'goal'
+          ? this.palette.accent
+          : role === 'alt'
+            ? this.palette.solidAlt
+            : this.palette.solid,
+      outline: this.palette.outline,
+      outlineWidth: role === 'goal' ? this.outlineTiles * 1.4 : this.outlineTiles,
+    };
+  }
+
+  private dynamicStyle(kind: ShapeKind): {
+    fill: string;
+    outline: string;
+    outlineWidth: number;
+  } {
+    const fill =
+      kind === 'spark'
+        ? TRAIL_FRESH_COLOR
+        : kind === 'enemy' || kind === 'mover'
+          ? this.palette.solidAlt
+          : kind === 'projectile'
+            ? this.palette.accent
+            : this.palette.solid;
+    return {
+      fill,
+      outline: this.palette.outline,
+      outlineWidth: this.outlineTiles * (kind === 'projectile' ? 0.7 : 1),
+    };
+  }
+
+  private createDynamicShape(
+    kind: ShapeKind,
+    width: number,
+    height: number,
+  ): ShapeHandle {
+    const style = this.dynamicStyle(kind);
+    switch (kind) {
+      case 'enemy':
+        return createOutlinedDiamond(width, height, style);
+      case 'projectile':
+        return createOutlinedCircle(width / 2, style, 16);
+      case 'spark':
+        return createOutlinedStar(width, height, style);
+      case 'mover':
+      case 'crumble':
+        return createOutlinedRect(width, height, style);
+    }
+  }
+
+  private ensureVisual(
+    pool: Map<string, ShapeHandle>,
+    key: string,
+    kind: ShapeKind,
+    width: number,
+    height: number,
+  ): ShapeHandle {
+    const existing = pool.get(key);
+    if (existing) return existing;
+    const handle = this.createDynamicShape(kind, width, height);
+    pool.set(key, handle);
+    this.dynamicGroup.add(handle.object);
+    return handle;
+  }
+
+  private refreshPool(
+    pool: Map<string, ShapeHandle>,
+    kind: ShapeKind,
+  ): void {
+    for (const handle of pool.values()) {
+      handle.setStyle(this.dynamicStyle(kind));
+    }
+  }
+
+  private clearPool(pool: Map<string, ShapeHandle>): void {
+    for (const handle of pool.values()) handle.dispose();
+    pool.clear();
+  }
+
+  private clearStatic(): void {
+    for (const entry of this.staticEntries) entry.handle.dispose();
+    this.staticEntries.length = 0;
+  }
+
+  private hideInactive(
+    pool: Map<string, ShapeHandle>,
+    active: ReadonlySet<string>,
+  ): void {
+    for (const [key, handle] of pool) {
+      if (!active.has(key)) handle.object.visible = false;
+    }
+  }
+
+  private updateDynamic(state: SimState): void {
+    this.updateMovers(state);
+    this.updateCrumbles(state);
+    this.updateEnemies(state);
+    this.updateProjectiles(state);
+    this.updateSparks(state);
+  }
+
+  private updateMovers(state: SimState): void {
+    const active = new Set<string>();
+    for (const mover of state.world.movers) {
+      const def = this.level?.movers.find((candidate) => candidate.id === mover.id);
+      const width = def?.rect.width ?? 1.6;
+      const height = def?.rect.height ?? 0.4;
+      const handle = this.ensureVisual(
+        this.moverVisuals,
+        mover.id,
+        'mover',
+        width,
+        height,
+      );
+      handle.object.position.set(mover.x + width / 2, mover.y + height / 2, 0.2);
+      handle.object.visible = true;
+      active.add(mover.id);
+    }
+    this.hideInactive(this.moverVisuals, active);
+  }
+
+  private updateCrumbles(state: SimState): void {
+    const active = new Set<string>();
+    for (const crumble of state.world.crumbles) {
+      const def = this.level?.crumbles.find(
+        (candidate) => candidate.id === crumble.id,
+      );
+      const width = def?.rect.width ?? 1.4;
+      const height = def?.rect.height ?? 0.35;
+      const handle = this.ensureVisual(
+        this.crumbleVisuals,
+        crumble.id,
+        'crumble',
+        width,
+        height,
+      );
+      handle.object.position.set(
+        def ? def.rect.x + width / 2 : crumble.id.length * 0.1,
+        def ? def.rect.y + height / 2 : 0,
+        0.15,
+      );
+      handle.setOpacity(
+        crumble.collapsed || crumble.integrity <= 0
+          ? 0.12
+          : 0.35 + Math.min(1, Math.max(0, crumble.integrity)) * 0.65,
+      );
+      handle.object.visible = true;
+      active.add(crumble.id);
+    }
+    this.hideInactive(this.crumbleVisuals, active);
+  }
+
+  private updateEnemies(state: SimState): void {
+    const active = new Set<string>();
+    for (const enemy of state.world.enemies) {
+      const handle = this.ensureVisual(
+        this.enemyVisuals,
+        enemy.id,
+        'enemy',
+        0.72,
+        0.9,
+      );
+      handle.object.position.set(enemy.x, enemy.y, 0.25);
+      handle.object.scale.x = enemy.direction < 0 ? -1 : 1;
+      handle.object.visible = true;
+      active.add(enemy.id);
+    }
+    this.hideInactive(this.enemyVisuals, active);
+  }
+
+  private updateProjectiles(state: SimState): void {
+    const active = new Set<string>();
+    for (const projectile of state.world.projectiles) {
+      if (!projectile.active) continue;
+      const handle = this.ensureVisual(
+        this.projectileVisuals,
+        projectile.id,
+        'projectile',
+        0.28,
+        0.28,
+      );
+      handle.object.position.set(projectile.x, projectile.y, 0.3);
+      handle.object.visible = true;
+      active.add(projectile.id);
+    }
+    this.hideInactive(this.projectileVisuals, active);
+  }
+
+  private updateSparks(state: SimState): void {
+    const active = new Set<string>();
+    const sparks = this.level?.sparks ?? [];
+    sparks.forEach((spark, index) => {
+      if (this.isSparkCollected(state, index)) return;
+      const key = `spark-${index}`;
+      const handle = this.ensureVisual(
+        this.sparkVisuals,
+        key,
+        'spark',
+        0.42,
+        0.42,
+      );
+      handle.object.position.set(spark.x, spark.y, 0.35);
+      handle.object.visible = true;
+      active.add(key);
+    });
+    this.hideInactive(this.sparkVisuals, active);
+  }
+
+  private isSparkCollected(state: SimState, index: number): boolean {
+    const collected = state.persistent.collectedSparks;
+    const levelId = this.level?.id ?? 'level';
+    return (
+      collected.includes(String(index)) ||
+      collected.includes(`spark-${index}`) ||
+      collected.includes(`${levelId}:spark-${index}`)
+    );
+  }
+
+  private recordTrail(state: SimState): void {
+    if (state.mode !== 'day') return;
+    if (state.tick === this.lastTrailTick) return;
+    this.lastTrailTick = state.tick;
+    if (state.tick % TRAIL_SAMPLE_TICKS !== 0) return;
+
+    const cutoff = state.tick - TRAIL_MAX_AGE_SECONDS * 60;
+    for (const mover of state.world.movers) {
+      this.pushTrailNode(`mover:${mover.id}`, state.tick, mover.x, mover.y, cutoff);
+    }
+    for (const enemy of state.world.enemies) {
+      this.pushTrailNode(`enemy:${enemy.id}`, state.tick, enemy.x, enemy.y, cutoff);
+    }
+    for (const projectile of state.world.projectiles) {
+      if (!projectile.active) continue;
+      this.pushTrailNode(
+        `projectile:${projectile.id}`,
+        state.tick,
+        projectile.x,
+        projectile.y,
+        cutoff,
+      );
+    }
+  }
+
+  private pushTrailNode(
+    key: string,
+    tick: number,
+    x: number,
+    y: number,
+    cutoff: number,
+  ): void {
+    let series = this.trailSeries.get(key);
+    if (!series) {
+      series = [];
+      this.trailSeries.set(key, series);
+    }
+    series.push({ tick, x, y });
+    while (series.length > 0 && series[0].tick < cutoff) series.shift();
+    while (series.length > MAX_TRAIL_POINTS_PER_SERIES) series.shift();
+  }
+
+  private buildTrail(state: SimState): void {
+    if (state.mode !== 'night') {
+      this.trailLine.visible = false;
+      return;
+    }
+    const cutoff = state.tick - TRAIL_MAX_AGE_SECONDS * 60;
+    let vertex = 0;
+    for (const series of this.trailSeries.values()) {
+      for (let index = 1; index < series.length; index += 1) {
+        const previous = series[index - 1];
+        const current = series[index];
+        if (current.tick < cutoff || previous.tick < cutoff) continue;
+        if (vertex + 2 > MAX_TRAIL_VERTICES) break;
+        const agePrevious = Math.max(0, state.tick - previous.tick) / 60;
+        const ageCurrent = Math.max(0, state.tick - current.tick) / 60;
+        const colorPrevious = this.trailRampColor(agePrevious);
+        const colorCurrent = this.trailRampColor(ageCurrent);
+        this.trailPositions[vertex * 3] = previous.x;
+        this.trailPositions[vertex * 3 + 1] = previous.y;
+        this.trailPositions[vertex * 3 + 2] = 0.1;
+        this.trailPositions[(vertex + 1) * 3] = current.x;
+        this.trailPositions[(vertex + 1) * 3 + 1] = current.y;
+        this.trailPositions[(vertex + 1) * 3 + 2] = 0.1;
+        this.trailColors[vertex * 3] = colorPrevious.r;
+        this.trailColors[vertex * 3 + 1] = colorPrevious.g;
+        this.trailColors[vertex * 3 + 2] = colorPrevious.b;
+        this.trailColors[(vertex + 1) * 3] = colorCurrent.r;
+        this.trailColors[(vertex + 1) * 3 + 1] = colorCurrent.g;
+        this.trailColors[(vertex + 1) * 3 + 2] = colorCurrent.b;
+        vertex += 2;
+      }
+      if (vertex + 2 > MAX_TRAIL_VERTICES) break;
+    }
+    const position = this.trailGeometry.getAttribute('position');
+    const color = this.trailGeometry.getAttribute('color');
+    position.needsUpdate = true;
+    color.needsUpdate = true;
+    this.trailGeometry.setDrawRange(0, vertex);
+    this.trailLine.visible = vertex > 0;
+  }
+
+  private trailRampColor(ageSeconds: number): Color {
+    const normalized = Math.min(1, Math.max(0, ageSeconds / TRAIL_HOT_SECONDS));
+    return this.trailRamp[Math.round(normalized * TRAIL_RAMP_STEPS)];
+  }
+}
+
+export {
+  DEFAULT_VIEW_HEIGHT_TILES,
+  computeCameraBounds,
+  worldToNdc,
+} from './framing';
+export type { CameraFraming, NdcPoint } from './framing';
