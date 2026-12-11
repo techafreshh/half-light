@@ -1,0 +1,20 @@
+{
+  "name": "half-light",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Half-Light: a precision platformer where Day runs forward and Night runs backward.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}
