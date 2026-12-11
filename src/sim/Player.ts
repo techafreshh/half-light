@@ -217,26 +217,40 @@ export function stepPlayer(
 
   let jumped = tryJump();
 
-  const targetSpeed = frame.move * RUN_SPEED;
-  const acceleration =
-    (state.grounded ? GROUND_ACCELERATION : AIR_ACCELERATION) * dt;
-  state.vx = approach(state.vx, targetSpeed, acceleration);
+  // An accepted swap freezes velocity for this tick: position integrates with
+  // the preserved velocity, so the reported velocity and the travelled path
+  // agree (a jump on the same tick still wins and integrates normally).
+  const freezeVelocity = swapped && !jumped;
+  let deltaX = 0;
+  let deltaY = 0;
+  if (freezeVelocity) {
+    deltaX = state.vx * dt;
+    deltaY = state.vy * dt;
+  } else {
+    const targetSpeed = frame.move * RUN_SPEED;
+    const acceleration =
+      (state.grounded ? GROUND_ACCELERATION : AIR_ACCELERATION) * dt;
+    state.vx = approach(state.vx, targetSpeed, acceleration);
+    const gravity =
+      state.vy > 0 ? JUMP_RISE_GRAVITY : JUMP_FALL_GRAVITY;
+    let nextVy = state.vy - gravity * dt;
+    if (nextVy < -MAX_FALL_SPEED) nextVy = -MAX_FALL_SPEED;
+    // Trapezoidal integration makes the held-jump apex exactly v0^2 / 2g.
+    deltaY = (state.vy + nextVy) * 0.5 * dt;
+    state.vy = nextVy;
+    deltaX = state.vx * dt;
+  }
   if (frame.move !== 0) state.facing = frame.move;
-
-  const gravity =
-    state.vy > 0 ? JUMP_RISE_GRAVITY : JUMP_FALL_GRAVITY;
-  let nextVy = state.vy - gravity * dt;
-  if (nextVy < -MAX_FALL_SPEED) nextVy = -MAX_FALL_SPEED;
-  // Trapezoidal integration makes the held-jump apex exactly v0^2 / 2g.
-  const deltaY = (state.vy + nextVy) * 0.5 * dt;
-  state.vy = nextVy;
-  const deltaX = state.vx * dt;
 
   const collision = world.movePlayer(state, deltaX, deltaY, mode);
   if (collision.hitX) state.vx = 0;
   if (collision.hitY) {
     state.vy = 0;
     state.grounded = collision.grounded;
+  } else if (deltaY === 0) {
+    // A frozen swap tick can have no vertical travel; the ground probe keeps
+    // a standing player grounded instead of flickering airborne for a tick.
+    state.grounded = world.isGrounded(state, mode);
   } else {
     state.grounded = false;
   }

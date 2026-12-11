@@ -213,6 +213,29 @@ test('swap preserves velocity exactly and ignores a second swap for 4 ticks', ()
   assert.equal(SWAP_COOLDOWN_TICKS, 5);
 });
 
+test('swap tick integrates position with the preserved velocity', () => {
+  const sim = new Sim(createFlatLevel());
+  sim.setPlayer({ x: 0, y: 5, vx: 3, vy: 4, grounded: false });
+  sim.tick({ swapPressed: true });
+  assert.equal(sim.player.vx, 3);
+  assert.equal(sim.player.vy, 4);
+  // Position travels with the preserved velocity, not an accel/gravity
+  // modified one, so reported velocity and path agree on the swap tick.
+  assert.ok(Math.abs(sim.player.x - 3 / 60) < 1e-9, `x=${sim.player.x}`);
+  assert.ok(Math.abs(sim.player.y - (5 + 4 / 60)) < 1e-9, `y=${sim.player.y}`);
+});
+
+test('swap while standing still keeps the player grounded at rest', () => {
+  const sim = new Sim(createFlatLevel());
+  sim.tick({ swapPressed: true });
+  assert.equal(sim.mode, 'night');
+  assert.equal(sim.player.grounded, true);
+  assert.equal(sim.player.vx, 0);
+  assert.equal(sim.player.vy, 0);
+  assert.ok(Math.abs(sim.player.x) < 1e-9);
+  assert.ok(Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9);
+});
+
 test('axis-separated AABB stops horizontal movement at a wall', () => {
   const level = createFlatLevel({
     width: 20,
