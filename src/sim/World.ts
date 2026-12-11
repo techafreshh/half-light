@@ -186,6 +186,19 @@ export class World {
       this.level = createFlatLevel();
     }
     this.movers = createMoverStates(this.level.movers);
+    // Crumbles start intact, so a bare World already collides with them;
+    // Sim refreshes these rects from snapshot state on every tick.
+    this.dynamicSolidsValue = this.intactCrumbleSolids();
+  }
+
+  private intactCrumbleSolids(): SolidDef[] {
+    return this.level.crumbles.map((def) => ({
+      x: finite(def.rect?.x, 0),
+      y: finite(def.rect?.y, 0),
+      width: finite(def.rect?.width, 0),
+      height: finite(def.rect?.height, 0),
+      mode: def.mode ?? 'both',
+    }));
   }
 
   get solids(): SolidDef[] {
@@ -210,6 +223,12 @@ export class World {
   resetMovers(): MoverState[] {
     this.movers = createMoverStates(this.level.movers);
     return this.movers;
+  }
+
+  /** Reset crumble solids to their intact level-start rects. */
+  resetCrumbles(): SolidDef[] {
+    this.dynamicSolidsValue = this.intactCrumbleSolids();
+    return this.dynamicSolidsValue;
   }
 
   activeSolids(mode: GameMode = 'day'): SolidDef[] {

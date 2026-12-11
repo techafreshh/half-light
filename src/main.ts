@@ -1149,7 +1149,16 @@ function boot(): void {
         startLevel(index);
       },
       tickSim(frame: Partial<InputFrame> = {}): SimEvent[] | null {
-        return stepActiveSim(frame);
+        const events = stepActiveSim(frame);
+        // Refresh HUD/debug DOM now so a read immediately after stepping
+        // never observes the pre-step frame while the loop is paused.
+        hud.update(currentSimState());
+        updateDebug({
+          frame: { ...IDLE_INPUT_FRAME, ...frame },
+          pausePressed: false,
+          restartPressed: false,
+        });
+        return events;
       },
       stepSim(ticks = 1, frame: Partial<InputFrame> = {}): SimEvent[] | null {
         if (!activeSim) return null;
@@ -1164,6 +1173,12 @@ function boot(): void {
               : { ...frame, swapPressed: false, jumpPressed: false };
           events.push(...(stepActiveSim(tickFrame) ?? []));
         }
+        hud.update(currentSimState());
+        updateDebug({
+          frame: { ...IDLE_INPUT_FRAME, ...frame },
+          pausePressed: false,
+          restartPressed: false,
+        });
         drawFrame();
         return events;
       },

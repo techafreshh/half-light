@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { playerTouchesCheckpoint } from '../src/entities/Checkpoint.ts';
 import {
+  advanceCrumble,
   collapseTicks,
   createCrumbleState,
+  createCrumbleStates,
   isCrumbleCollidable,
   restoreTicks,
   stepCrumble,
@@ -452,4 +454,72 @@ test('Night stepping a crumble directly restores integrity backward', () => {
   );
   assert.equal(dayOnly.collapsed, true);
   assert.equal(dayOnly.elapsedTicks, 120);
+});
+
+test('entity step accepts the mover-style argument spellings', () => {
+  // Bare mode string as the third argument retraces in Night.
+  const byMode = createCrumbleState(bridge);
+  Object.assign(byMode, {
+    integrity: 0,
+    collapsed: true,
+    triggered: true,
+    elapsedTicks: 120,
+  });
+  stepCrumble(byMode, bridge, 'night');
+  assert.equal(byMode.elapsedTicks, 119);
+  assert.equal(byMode.collapsed, false);
+  assert.ok(byMode.integrity > 0);
+
+  // Signed tick counts through the advance alias drain and retrace.
+  const byTicks = createCrumbleState(bridge);
+  advanceCrumble(byTicks, bridge, playerOn(bridge), 'day', 60);
+  assert.equal(byTicks.elapsedTicks, 60);
+  assert.equal(byTicks.integrity, 0.5);
+  advanceCrumble(byTicks, bridge, -60);
+  assert.deepEqual(byTicks, createCrumbleState(bridge));
+
+  // Options object carries player, mode, and tick count together.
+  const byOptions = createCrumbleState(bridge);
+  stepCrumble(byOptions, bridge, { player: playerOn(bridge), ticks: 120 });
+  assert.equal(byOptions.integrity, 0);
+  assert.equal(isCrumbleCollidable(byOptions), false);
+  stepCrumble(byOptions, bridge, { mode: 'night', ticks: 120 });
+  assert.deepEqual(byOptions, createCrumbleState(bridge));
+
+  // The world helper accepts a bare defs array and an options object.
+  const world: RewindableState = {
+    movers: [],
+    crumbles: createCrumbleStates([bridge]),
+    enemies: [],
+    projectiles: [],
+  };
+  updateCrumbles(world, [bridge], { player: playerOn(bridge), ticks: 120 });
+  assert.equal(world.crumbles[0].integrity, 0);
+  updateCrumbles(world, [bridge], { mode: 'night', ticks: 120 });
+  assert.deepEqual(world.crumbles[0], createCrumbleState(bridge));
+});
+
+test('tick-spelled def delays resolve in fixed ticks', () => {
+  const def = {
+    ...bridge,
+    collapseDelaySeconds: 9,
+    collapseDelayTicks: 60,
+  } as CrumbleDef & { collapseDelayTicks: number };
+  assert.equal(collapseTicks(def), 60);
+  const state = createCrumbleState(def);
+  for (let tick = 0; tick < 60; tick += 1) {
+    stepCrumble(state, def, playerOn(def));
+  }
+  assert.equal(state.integrity, 0);
+  assert.equal(state.collapsed, true);
+});
+
+test('a bare World collides with the intact bridge until refreshed', () => {
+  const world = new World(level05Bridge);
+  assert.equal(world.collides(bridge.rect), true);
+  assert.equal(world.solidAt(bridge.rect.x + 1, bridgeTop - 0.1), true);
+  world.setDynamicSolids([]);
+  assert.equal(world.collides(bridge.rect), false);
+  world.resetCrumbles();
+  assert.equal(world.collides(bridge.rect), true);
 });
