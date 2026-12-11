@@ -1,165 +1,569 @@
-import * as THREE from 'three';
 import { startLoop } from './game/Loop';
+import type { LevelDef } from './levels/types';
+import {
+  DAY_PALETTE,
+  NIGHT_PALETTE,
+  PALETTES,
+  TRAIL_COLORS,
+  TRAIL_FRESH_COLOR,
+  TRAIL_HOT_SECONDS,
+  TRAIL_MAX_AGE_SECONDS,
+  TRAIL_MID_COLOR,
+  TRAIL_OLD_COLOR,
+  getPalette,
+  trailColor,
+  trailColorCss,
+  trailColorForAgeTicks,
+  trailColorRgb,
+} from './render/Palette';
+import { Renderer, type RendererDebugInfo } from './render/Renderer';
+import {
+  createInitialSimState,
+  type GameMode,
+  type SimState,
+} from './sim/types';
 
-const PALETTE = {
-  cream: '#f7ecd2',
-  coral: '#ef7d65',
-  amber: '#f0b44e',
-  ink: '#22304a',
-  mint: '#9fe8cd',
-} as const;
+const PREVIEW_LEVEL: LevelDef = {
+  id: 'render-preview',
+  name: 'Render preview',
+  spawn: { x: -5.5, y: -2.45 },
+  goal: { x: 8.1, y: -2.1 },
+  solids: [
+    { x: -10, y: -4, width: 20, height: 1, mode: 'both' },
+    { x: -7.8, y: -1.5, width: 2.8, height: 0.35, mode: 'both' },
+    { x: -1.9, y: 0.1, width: 2.4, height: 0.35, mode: 'both' },
+    { x: 2.9, y: -1.35, width: 2.6, height: 0.35, mode: 'day' },
+    { x: 5.6, y: 0.4, width: 2.2, height: 0.35, mode: 'night' },
+    { x: 7.1, y: -1.2, width: 2.1, height: 0.35, mode: 'both' },
+  ],
+  movers: [
+    {
+      id: 'lift-a',
+      rect: { x: -0.4, y: -3.1, width: 1.8, height: 0.35 },
+      waypoints: [
+        { x: -0.4, y: -3.1 },
+        { x: -0.4, y: -1.1 },
+      ],
+      periodSeconds: 4,
+    },
+  ],
+  crumbles: [
+    {
+      id: 'bridge-a',
+      rect: { x: 1.4, y: -2.65, width: 2.2, height: 0.3 },
+      collapseDelaySeconds: 2,
+    },
+  ],
+  enemies: [
+    {
+      id: 'stalker-a',
+      path: [
+        { x: 3.2, y: -2.55 },
+        { x: 5.4, y: -2.55 },
+      ],
+      speedTilesPerSecond: 1.4,
+    },
+  ],
+  emitters: [
+    {
+      id: 'cannon-a',
+      position: { x: -8.2, y: -1.7 },
+      direction: { x: 1, y: 0 },
+      fireIntervalTicks: 90,
+      projectileSpeed: 5,
+    },
+  ],
+  sparks: [
+    { x: -2.7, y: -0.8 },
+    { x: 4.1, y: -0.4 },
+    { x: 6.6, y: 1.4 },
+  ],
+  checkpoints: [{ x: -5.5, y: -2.5 }],
+};
 
-const VIEW_HEIGHT = 10;
-const TITLE_CANVAS_WIDTH = 1024;
-const TITLE_CANVAS_HEIGHT = 288;
-const TITLE_FONT_STACK = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const PREVIEW_RUN_SPEED = 5.5;
+const PREVIEW_JUMP_SPEED = 9;
+const PREVIEW_GRAVITY = 26;
 
-/**
- * The title is drawn into a texture at runtime so the build ships no font or
- * image assets and still renders a readable title with zero network requests.
- */
-function createTitleCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = TITLE_CANVAS_WIDTH;
-  canvas.height = TITLE_CANVAS_HEIGHT;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('2D canvas context is unavailable');
-
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-
-  context.fillStyle = PALETTE.ink;
-  context.font = `600 150px ${TITLE_FONT_STACK}`;
-  context.fillText('Half-Light', TITLE_CANVAS_WIDTH / 2, TITLE_CANVAS_HEIGHT * 0.4);
-
-  context.fillStyle = PALETTE.coral;
-  context.font = `400 30px ${TITLE_FONT_STACK}`;
-  context.fillText(
-    'Day runs forward. Night runs backward.',
-    TITLE_CANVAS_WIDTH / 2,
-    TITLE_CANVAS_HEIGHT * 0.82,
-  );
-
-  return canvas;
+interface PreviewInput {
+  readonly keys: Set<string>;
 }
 
-function startTitleScene(canvas: HTMLCanvasElement): void {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(PALETTE.cream);
+function createPreviewState(level: LevelDef, mode: GameMode): SimState {
+  const state = createInitialSimState();
+  state.mode = mode;
+  state.persistent.player.x = level.spawn.x;
+  state.persistent.player.y = level.spawn.y;
+  state.persistent.player.grounded = true;
+  state.world.movers = level.movers.map((mover) => ({
+    id: mover.id,
+    x: mover.waypoints[0].x,
+    y: mover.waypoints[0].y,
+  }));
+  state.world.crumbles = level.crumbles.map((crumble) => ({
+    id: crumble.id,
+    integrity: 1,
+    collapsed: false,
+  }));
+  state.world.enemies = level.enemies.map((enemy) => ({
+    id: enemy.id,
+    x: enemy.path[0].x,
+    y: enemy.path[0].y,
+    direction: 1,
+  }));
+  state.world.projectiles = level.emitters.map((emitter, index) => ({
+    id: `${emitter.id}-shot-${index}`,
+    x: emitter.position.x,
+    y: emitter.position.y,
+    vx: emitter.direction.x * emitter.projectileSpeed,
+    vy: emitter.direction.y * emitter.projectileSpeed,
+    active: true,
+  }));
+  return state;
+}
 
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
-  camera.position.z = 10;
+function pingPong(value: number): number {
+  const wrapped = value % 2;
+  return wrapped <= 1 ? wrapped : 2 - wrapped;
+}
 
-  const titleTexture = new THREE.CanvasTexture(createTitleCanvas());
-  titleTexture.colorSpace = THREE.SRGBColorSpace;
-  const title = new THREE.Mesh(
-    new THREE.PlaneGeometry(
-      8.5,
-      8.5 * (TITLE_CANVAS_HEIGHT / TITLE_CANVAS_WIDTH),
-    ),
-    new THREE.MeshBasicMaterial({ map: titleTexture, transparent: true }),
-  );
-  title.position.set(0, 2.3, 0.2);
-  scene.add(title);
+/**
+ * The render lap owns no simulation. This preview only keeps the camera, wisp,
+ * entities and history buffer moving so the renderer can be seen and probed;
+ * the deterministic sim replaces it when the gameplay laps land.
+ */
+function stepPreview(
+  state: SimState,
+  level: LevelDef,
+  input: PreviewInput,
+  stepSeconds: number,
+): void {
+  state.tick += 1;
+  state.persistent.timerTicks = state.tick;
+  const player = state.persistent.player;
+  const left = input.keys.has('ArrowLeft') || input.keys.has('KeyA');
+  const right = input.keys.has('ArrowRight') || input.keys.has('KeyD');
+  const jump =
+    input.keys.has('Space') ||
+    input.keys.has('ArrowUp') ||
+    input.keys.has('KeyW');
+  const move = Number(right) - Number(left);
+  player.vx = move * PREVIEW_RUN_SPEED;
+  player.facing = move < 0 ? -1 : 1;
+  player.x = Math.max(-8.6, Math.min(8.6, player.x + player.vx * stepSeconds));
 
-  const coral = new THREE.MeshBasicMaterial({ color: PALETTE.coral });
-  const amber = new THREE.MeshBasicMaterial({ color: PALETTE.amber });
+  if (jump && player.grounded) {
+    player.vy = PREVIEW_JUMP_SPEED;
+    player.grounded = false;
+  }
+  player.vy -= PREVIEW_GRAVITY * stepSeconds;
+  player.y += player.vy * stepSeconds;
+  if (player.y <= level.spawn.y) {
+    player.y = level.spawn.y;
+    player.vy = 0;
+    player.grounded = true;
+  }
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 0.7), coral);
-  ground.position.set(0, -2.4, 0);
-  scene.add(ground);
+  const lift = state.world.movers[0];
+  if (lift) {
+    const moverDef = level.movers.find((candidate) => candidate.id === lift.id);
+    const from = moverDef?.waypoints[0] ?? { x: lift.x, y: -3.1 };
+    const to = moverDef?.waypoints[1] ?? { x: lift.x, y: -1.1 };
+    const periodTicks = (moverDef?.periodSeconds ?? 4) * 60;
+    const progress = pingPong((state.tick / periodTicks) * 2);
+    lift.x = from.x + (to.x - from.x) * progress;
+    lift.y = from.y + (to.y - from.y) * progress;
+  }
 
-  const ledge = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.45), amber);
-  ledge.position.set(-2.6, -1.2, 0.1);
-  scene.add(ledge);
+  const enemy = state.world.enemies[0];
+  if (enemy) {
+    const enemyDef = level.enemies.find((candidate) => candidate.id === enemy.id);
+    const from = enemyDef?.path[0] ?? { x: 3.2, y: -2.55 };
+    const to = enemyDef?.path[1] ?? { x: 5.4, y: -2.55 };
+    const phase = pingPong((state.tick / 180) * 2);
+    enemy.x = from.x + (to.x - from.x) * phase;
+    enemy.y = from.y + (to.y - from.y) * phase;
+    enemy.direction = phase <= 1 ? 1 : -1;
+  }
 
-  const block = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.4), coral);
-  block.position.set(3.1, -0.8, 0.1);
-  scene.add(block);
+  const projectile = state.world.projectiles[0];
+  if (projectile) {
+    projectile.x = -8.2 + ((state.tick / 60) * 5) % 16;
+    projectile.y = -1.7 + Math.sin(state.tick / 42) * 0.35;
+    projectile.active = true;
+  }
 
-  const wisp = new THREE.Group();
-  wisp.position.set(3.6, 0.5, 0.3);
-  const halo = new THREE.Mesh(
-    new THREE.CircleGeometry(0.55, 32),
-    new THREE.MeshBasicMaterial({
-      color: PALETTE.mint,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-    }),
-  );
-  const core = new THREE.Mesh(
-    new THREE.CircleGeometry(0.26, 32),
-    new THREE.MeshBasicMaterial({ color: '#eafff6' }),
-  );
-  wisp.add(halo, core);
-  scene.add(wisp);
+  const crumble = state.world.crumbles[0];
+  if (crumble) {
+    crumble.integrity = 1;
+    crumble.collapsed = false;
+  }
+}
+
+function readInitialMode(): GameMode {
+  const mode = new URLSearchParams(window.location.search).get('mode');
+  return mode === 'night' ? 'night' : 'day';
+}
+
+function syncModePresentation(mode: GameMode): void {
+  const palette = getPalette(mode);
+  document.documentElement.dataset.mode = mode;
+  document.documentElement.dataset.background = palette.background;
+  document.body.dataset.mode = mode;
+  document.body.style.background = palette.background;
+}
+
+interface HalfLightDebugApi {
+  version: string;
+  renderer: Renderer;
+  gameRenderer: Renderer;
+  scene: Renderer['scene'];
+  camera: Renderer['camera'];
+  state: SimState;
+  readonly mode: GameMode;
+  readonly background: string;
+  readonly bg: string;
+  getState(): SimState;
+  getDebugInfo(): RendererDebugInfo;
+  getBackground(): string;
+  getBackgroundHex(): string;
+  setMode(mode: GameMode): GameMode;
+  toggleMode(): GameMode;
+  setPlayer(x: number, y: number): void;
+  playerScreen(): { x: number; y: number };
+  palette: {
+    readonly day: typeof DAY_PALETTE;
+    readonly night: typeof NIGHT_PALETTE;
+    readonly current: typeof DAY_PALETTE;
+    readonly background: string;
+    readonly get: typeof getPalette;
+  };
+  palettes: typeof PALETTES;
+  trail: {
+    readonly fresh: string;
+    readonly mid: string;
+    readonly old: string;
+    readonly hotSeconds: number;
+    readonly maxAgeSeconds: number;
+    readonly colors: readonly string[];
+    readonly color: typeof trailColor;
+    readonly at: typeof trailColor;
+    readonly hex: typeof trailColor;
+    readonly css: typeof trailColorCss;
+    readonly rgb: typeof trailColorRgb;
+    readonly ticks: typeof trailColorForAgeTicks;
+  };
+  trailColor: typeof trailColor;
+  trailColorHex: typeof trailColor;
+  trailColorAt: typeof trailColor;
+  trailColorCss: typeof trailColorCss;
+  trailColorRgb: typeof trailColorRgb;
+  trailColorForAgeTicks: typeof trailColorForAgeTicks;
+  trailColors: readonly string[];
+  trailFresh: string;
+  trailMid: string;
+  trailOld: string;
+  trailHotSeconds: number;
+}
+
+interface DebugWindow extends Window {
+  __halfLight?: HalfLightDebugApi;
+  __HALF_LIGHT__?: HalfLightDebugApi;
+  halfLight?: HalfLightDebugApi;
+  __renderer?: Renderer;
+  __gameRenderer?: Renderer;
+  __scene?: Renderer['scene'];
+  __camera?: Renderer['camera'];
+  __trailColor?: typeof trailColor;
+  renderer?: Renderer;
+  scene?: Renderer['scene'];
+  camera?: Renderer['camera'];
+  game?: HalfLightDebugApi;
+  __game?: HalfLightDebugApi;
+}
+
+function createDebugApi(
+  renderer: Renderer,
+  state: SimState,
+  setMode: (mode: GameMode) => GameMode,
+): HalfLightDebugApi {
+  const api: HalfLightDebugApi = {
+    version: 'render-preview',
+    renderer,
+    gameRenderer: renderer,
+    scene: renderer.scene,
+    camera: renderer.camera,
+    state,
+    get mode() {
+      return state.mode;
+    },
+    get background() {
+      return renderer.getBackgroundHex();
+    },
+    get bg() {
+      return renderer.getBackgroundHex();
+    },
+    getState: () => state,
+    getDebugInfo: () => renderer.getDebugInfo(),
+    getBackground: () => renderer.getBackgroundHex(),
+    getBackgroundHex: () => renderer.getBackgroundHex(),
+    setMode,
+    toggleMode: () => setMode(state.mode === 'day' ? 'night' : 'day'),
+    setPlayer: (x: number, y: number) => {
+      state.persistent.player.x = x;
+      state.persistent.player.y = y;
+    },
+    playerScreen: () => renderer.getDebugInfo().playerNdc,
+    palette: {
+      day: DAY_PALETTE,
+      night: NIGHT_PALETTE,
+      get current() {
+        return getPalette(state.mode);
+      },
+      get background() {
+        return getPalette(state.mode).background;
+      },
+      get: getPalette,
+    },
+    palettes: PALETTES,
+    trail: {
+      fresh: TRAIL_FRESH_COLOR,
+      mid: TRAIL_MID_COLOR,
+      old: TRAIL_OLD_COLOR,
+      hotSeconds: TRAIL_HOT_SECONDS,
+      maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
+      colors: TRAIL_COLORS,
+      color: trailColor,
+      at: trailColor,
+      hex: trailColor,
+      css: trailColorCss,
+      rgb: trailColorRgb,
+      ticks: trailColorForAgeTicks,
+    },
+    trailColor,
+    trailColorHex: trailColor,
+    trailColorAt: trailColor,
+    trailColorCss,
+    trailColorRgb,
+    trailColorForAgeTicks,
+    trailColors: TRAIL_COLORS,
+    trailFresh: TRAIL_FRESH_COLOR,
+    trailMid: TRAIL_MID_COLOR,
+    trailOld: TRAIL_OLD_COLOR,
+    trailHotSeconds: TRAIL_HOT_SECONDS,
+  };
+  return api;
+}
+
+function publishDebug(api: HalfLightDebugApi): void {
+  const debugWindow = window as DebugWindow;
+  debugWindow.__halfLight = api;
+  debugWindow.__HALF_LIGHT__ = api;
+  debugWindow.halfLight = api;
+  debugWindow.__renderer = api.renderer;
+  debugWindow.__gameRenderer = api.renderer;
+  debugWindow.__scene = api.scene;
+  debugWindow.__camera = api.camera;
+  debugWindow.__trailColor = trailColor;
+  debugWindow.renderer = api.renderer;
+  debugWindow.scene = api.scene;
+  debugWindow.camera = api.camera;
+  debugWindow.game = api;
+  debugWindow.__game = api;
+}
+
+function drawFallback(
+  canvas: HTMLCanvasElement,
+  mode: GameMode,
+  state: SimState,
+): void {
+  const width = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const height = Math.max(1, canvas.clientHeight || window.innerHeight);
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.setTransform(scale, 0, 0, scale, 0, 0);
+  const palette = getPalette(mode);
+  context.fillStyle = palette.background;
+  context.fillRect(0, 0, width, height);
+
+  const tile = Math.min(width, height) / 10;
+  context.strokeStyle = palette.outline;
+  context.lineWidth = Math.max(2, tile * 0.07);
+  context.fillStyle = palette.solid;
+  context.fillRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
+  context.strokeRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
+
+  const player = state.persistent.player;
+  const wispX = width / 2 + (player.x - PREVIEW_LEVEL.spawn.x) * tile;
+  const wispY = height * 0.55;
+  context.beginPath();
+  context.arc(wispX, wispY, tile * 0.32, 0, Math.PI * 2);
+  context.fillStyle = palette.wispCore;
+  context.fill();
+  context.strokeStyle = palette.accent;
+  context.stroke();
+
+  context.fillStyle = palette.text;
+  context.font = '600 18px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.fillText('Half-Light', 24, 36);
+  context.font = '400 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.fillText('Renderer fallback — WebGL unavailable', 24, 58);
+}
+
+function startPreview(canvas: HTMLCanvasElement): void {
+  const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
+  const input: PreviewInput = { keys: new Set<string>() };
+  const renderer = new Renderer(canvas, {
+    level: PREVIEW_LEVEL,
+    viewHeightTiles: 10,
+  });
+
+  const setMode = (mode: GameMode): GameMode => {
+    state.mode = mode;
+    renderer.setMode(mode);
+    syncModePresentation(mode);
+    return mode;
+  };
+
+  syncModePresentation(state.mode);
+  renderer.render(state);
+  publishDebug(createDebugApi(renderer, state, setMode));
+
+  window.addEventListener('keydown', (event) => {
+    if (
+      event.code === 'ShiftLeft' ||
+      event.code === 'ShiftRight' ||
+      event.code === 'KeyX'
+    ) {
+      event.preventDefault();
+      setMode(state.mode === 'day' ? 'night' : 'day');
+      return;
+    }
+    if (
+      event.code === 'ArrowLeft' ||
+      event.code === 'ArrowRight' ||
+      event.code === 'ArrowUp' ||
+      event.code === 'Space'
+    ) {
+      event.preventDefault();
+    }
+    input.keys.add(event.code);
+  });
+  window.addEventListener('keyup', (event) => {
+    input.keys.delete(event.code);
+  });
+  window.addEventListener('blur', () => input.keys.clear());
 
   startLoop(canvas, {
-    tick: () => {
-      // The deterministic Day/Night simulation plugs in here in the next lap.
-    },
-    render: () => renderer.render(scene, camera),
+    tick: (stepSeconds) => stepPreview(state, PREVIEW_LEVEL, input, stepSeconds),
+    render: () => renderer.render(state),
     resize: (width, height, pixelRatio) => {
-      const halfHeight = VIEW_HEIGHT / 2;
-      const halfWidth = halfHeight * (width / height);
-      camera.left = -halfWidth;
-      camera.right = halfWidth;
-      camera.top = halfHeight;
-      camera.bottom = -halfHeight;
-      camera.updateProjectionMatrix();
-      renderer.setPixelRatio(pixelRatio);
-      renderer.setSize(width, height, false);
+      renderer.resize(width, height, pixelRatio);
     },
   });
 }
 
-/**
- * WebGL can be unavailable on locked-down or software-rendered browsers.
- * Boot must still show the title, so redraw the placeholder screen in 2D.
- */
-function drawTitleFallback(canvas: HTMLCanvasElement): void {
-  const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-  canvas.replaceWith(replacement);
+function startFallback(canvas: HTMLCanvasElement): void {
+  const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
+  syncModePresentation(state.mode);
+  drawFallback(canvas, state.mode, state);
 
-  const width = Math.max(1, replacement.clientWidth || window.innerWidth);
-  const height = Math.max(1, replacement.clientHeight || window.innerHeight);
-  const scale = Math.min(window.devicePixelRatio || 1, 2);
-  replacement.width = Math.round(width * scale);
-  replacement.height = Math.round(height * scale);
+  const redraw = (): void => drawFallback(canvas, state.mode, state);
+  window.addEventListener('resize', redraw);
+  window.addEventListener('keydown', (event) => {
+    if (
+      event.code === 'ShiftLeft' ||
+      event.code === 'ShiftRight' ||
+      event.code === 'KeyX'
+    ) {
+      event.preventDefault();
+      state.mode = state.mode === 'day' ? 'night' : 'day';
+      syncModePresentation(state.mode);
+      redraw();
+    }
+  });
 
-  const context = replacement.getContext('2d');
-  if (!context) throw new Error('2D canvas context is unavailable');
-  context.scale(scale, scale);
-
-  context.fillStyle = PALETTE.cream;
-  context.fillRect(0, 0, width, height);
-
-  const titleWidth = Math.min(width * 0.82, height * 1.45);
-  const titleHeight = titleWidth * (TITLE_CANVAS_HEIGHT / TITLE_CANVAS_WIDTH);
-  context.drawImage(
-    createTitleCanvas(),
-    (width - titleWidth) / 2,
-    height * 0.2,
-    titleWidth,
-    titleHeight,
-  );
-
-  context.fillStyle = PALETTE.coral;
-  context.fillRect(width * 0.08, height * 0.72, width * 0.84, height * 0.03);
-  context.fillStyle = PALETTE.amber;
-  context.fillRect(width * 0.2, height * 0.66, width * 0.24, height * 0.018);
-  context.beginPath();
-  context.arc(
-    width * 0.8,
-    height * 0.57,
-    Math.min(width, height) * 0.022,
-    0,
-    Math.PI * 2,
-  );
-  context.fillStyle = PALETTE.mint;
-  context.fill();
+  const debugWindow = window as DebugWindow;
+  debugWindow.__trailColor = trailColor;
+  debugWindow.__halfLight = {
+    version: 'render-preview-fallback',
+    renderer: null as unknown as Renderer,
+    gameRenderer: null as unknown as Renderer,
+    scene: null as unknown as Renderer['scene'],
+    camera: null as unknown as Renderer['camera'],
+    state,
+    get mode() {
+      return state.mode;
+    },
+    get background() {
+      return getPalette(state.mode).background;
+    },
+    get bg() {
+      return getPalette(state.mode).background;
+    },
+    getState: () => state,
+    getDebugInfo: () => null as unknown as RendererDebugInfo,
+    getBackground: () => getPalette(state.mode).background,
+    getBackgroundHex: () => getPalette(state.mode).background,
+    setMode: (mode: GameMode) => {
+      state.mode = mode;
+      syncModePresentation(mode);
+      redraw();
+      return mode;
+    },
+    toggleMode: () => {
+      state.mode = state.mode === 'day' ? 'night' : 'day';
+      syncModePresentation(state.mode);
+      redraw();
+      return state.mode;
+    },
+    setPlayer: (x: number, y: number) => {
+      state.persistent.player.x = x;
+      state.persistent.player.y = y;
+      redraw();
+    },
+    playerScreen: () => ({ x: 0, y: 0 }),
+    palette: {
+      day: DAY_PALETTE,
+      night: NIGHT_PALETTE,
+      get current() {
+        return getPalette(state.mode);
+      },
+      get background() {
+        return getPalette(state.mode).background;
+      },
+      get: getPalette,
+    },
+    palettes: PALETTES,
+    trail: {
+      fresh: TRAIL_FRESH_COLOR,
+      mid: TRAIL_MID_COLOR,
+      old: TRAIL_OLD_COLOR,
+      hotSeconds: TRAIL_HOT_SECONDS,
+      maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
+      colors: TRAIL_COLORS,
+      color: trailColor,
+      at: trailColor,
+      hex: trailColor,
+      css: trailColorCss,
+      rgb: trailColorRgb,
+      ticks: trailColorForAgeTicks,
+    },
+    trailColor,
+    trailColorHex: trailColor,
+    trailColorAt: trailColor,
+    trailColorCss,
+    trailColorRgb,
+    trailColorForAgeTicks,
+    trailColors: TRAIL_COLORS,
+    trailFresh: TRAIL_FRESH_COLOR,
+    trailMid: TRAIL_MID_COLOR,
+    trailOld: TRAIL_OLD_COLOR,
+    trailHotSeconds: TRAIL_HOT_SECONDS,
+  };
 }
 
 function canUseWebGL(): boolean {
@@ -175,13 +579,13 @@ function boot(): void {
   if (!canvas) throw new Error('#game canvas is missing from index.html');
   if (canUseWebGL()) {
     try {
-      startTitleScene(canvas);
+      startPreview(canvas);
       return;
     } catch {
-      // Fall through: boot must still produce a title screen.
+      // Fall through: boot must still produce a readable palette screen.
     }
   }
-  drawTitleFallback(canvas);
+  startFallback(canvas);
 }
 
 boot();
