@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Mesh, PlaneGeometry, type MeshBasicMaterial } from 'three';
 import {
   DAY,
   DAY_PALETTE,
@@ -22,9 +23,10 @@ import {
   isInsideView,
   worldToNdc,
 } from '../src/render/framing.ts';
-import { wispScaleFor, wispStretchFor } from '../src/render/Wisp.ts';
+import { wispScaleFor, wispStretchFor, Wisp } from '../src/render/Wisp.ts';
 import { inputActionsForKey } from '../src/game/Input.ts';
-import { trailSegmentQuad } from '../src/render/Shapes.ts';
+import { createOutlinedRect, trailSegmentQuad } from '../src/render/Shapes.ts';
+import { createInitialSimState } from '../src/sim/types.ts';
 
 test('Day and Night backgrounds are the canonical sampled hexes', () => {
   assert.equal(DAY_PALETTE.background, '#FAF3E3');
@@ -141,4 +143,54 @@ test('wisp pose stretches upward and squashes on landing', () => {
   const falling = wispScaleFor(-1);
   assert.ok(falling.y < 1);
   assert.ok(falling.x > 1);
+});
+
+test('outlined shapes layer a thicker outline behind the flat fill', () => {
+  const shape = createOutlinedRect(2, 1, {
+    fill: DAY_PALETTE.solid,
+    outline: DAY_PALETTE.outline,
+    outlineWidth: 0.1,
+  });
+  const [outline, fill] = shape.object.children.filter(
+    (child): child is Mesh => child instanceof Mesh,
+  );
+  assert.ok(outline.geometry instanceof PlaneGeometry);
+  assert.ok(fill.geometry instanceof PlaneGeometry);
+  assert.equal(outline.geometry.parameters.width, 2.2);
+  assert.equal(outline.geometry.parameters.height, 1.2);
+  assert.equal(fill.geometry.parameters.width, 2);
+  assert.equal(fill.geometry.parameters.height, 1);
+  assert.equal(
+    `#${(outline.material as MeshBasicMaterial).color.getHexString().toUpperCase()}`,
+    DAY_PALETTE.outline,
+  );
+  assert.equal(
+    `#${(fill.material as MeshBasicMaterial).color.getHexString().toUpperCase()}`,
+    DAY_PALETTE.solid,
+  );
+  assert.ok(fill.position.z > outline.position.z);
+  shape.dispose();
+});
+
+test('wisp inverts its accent on swap and stretches while airborne', () => {
+  const wisp = new Wisp(DAY_PALETTE);
+  const ring = wisp.group.children[1] as Mesh;
+  const ringColor = (): string =>
+    `#${(ring.material as MeshBasicMaterial).color.getHexString().toUpperCase()}`;
+  assert.equal(ringColor(), DAY_PALETTE.accent);
+
+  wisp.setMode('night', NIGHT_PALETTE, true);
+  assert.equal(wisp.currentMode, 'night');
+  assert.equal(wisp.accentProgress, 1);
+  assert.equal(ringColor(), NIGHT_PALETTE.accent);
+
+  const state = createInitialSimState();
+  state.tick = 1;
+  state.persistent.player.vy = 14;
+  state.persistent.player.grounded = false;
+  for (let frame = 0; frame < 12; frame += 1) wisp.update(state, 1 / 60);
+  assert.ok(wisp.squashStretch > 0.5);
+  assert.ok(wisp.group.scale.y > 1);
+  assert.ok(wisp.group.scale.x < 1);
+  wisp.dispose();
 });
