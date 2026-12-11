@@ -299,6 +299,11 @@ export class Sim {
   }
 
   private advanceCrumbles(): void {
+    // Day only, like projectiles: in Night the ring frame is the authority
+    // and stepping the restored clone would double-process the countdown.
+    // Direct entity callers without a ring still get the Night retrace from
+    // `stepCrumble` itself.
+    if (this.state.mode !== 'day') return;
     updateCrumbles(
       this.state.world,
       this.world.level,
@@ -512,8 +517,8 @@ export class Sim {
     }
     this.applyMoverCarry(carryBefore);
 
-    // Crumbles simulate only in Day. Night collision reads the restored frame,
-    // so the bridge reassembles backward instead of collapsing again.
+    // Crumbles simulate only in Day. Night collision reads the restored frame
+    // (synced just below), so the bridge reassembles backward frame by frame.
     this.advanceCrumbles();
     this.syncCrumbleSolids();
 

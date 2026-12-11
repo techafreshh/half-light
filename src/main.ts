@@ -932,6 +932,7 @@ function boot(): void {
         sparkMask: activeSim?.sparkMask ?? 0,
         openedDoors: [...persistent.openedDoors],
         activatedCheckpoints: [...persistent.activatedCheckpoints],
+        crumbles: simSnapshot.world.crumbles.map((crumble) => ({ ...crumble })),
         respawn: activeSim?.respawnPosition ?? null,
         persistent: {
           deaths: persistent.deaths,
@@ -1155,7 +1156,13 @@ function boot(): void {
         const count = Math.max(0, Math.trunc(ticks) || 0);
         const events: SimEvent[] = [];
         for (let index = 0; index < count; index += 1) {
-          events.push(...(stepActiveSim(frame) ?? []));
+          // Presses are edges: a held frame object swaps or jumps once, then
+          // the remaining ticks carry only its held axes (keyboard semantics).
+          const tickFrame =
+            index === 0
+              ? frame
+              : { ...frame, swapPressed: false, jumpPressed: false };
+          events.push(...(stepActiveSim(tickFrame) ?? []));
         }
         drawFrame();
         return events;

@@ -111,6 +111,9 @@ export function isPlayerOnCrumble(
   def: Pick<CrumbleDef, 'rect'>,
 ): boolean {
   const box = playerAabb(player);
+  // Feet below the rect are passing underneath, not stepping on top.
+  if (box.y < def.rect.y) return false;
+  if (box.y > def.rect.y + def.rect.height + CRUMBLE_CONTACT_PROBE) return false;
   return overlaps(
     {
       x: box.x,
@@ -130,11 +133,18 @@ function resetCrumble(state: CrumbleState): void {
   state.goneTicks = 0;
 }
 
+/** Integrity drains with the countdown: 1 intact, 0 at the collapse tick. */
+function integrityFor(elapsedTicks: number, delayTicks: number): number {
+  if (delayTicks <= 0) return 0;
+  return Math.max(0, 1 - elapsedTicks / delayTicks);
+}
+
 /**
- * Advance one Day tick. Contact arms the collapse; while armed the crumble
- * remains intact for `collapseDelaySeconds`, then its integrity drops to zero.
- * Night never simulates forward logic: its world comes from the rewind ring,
- * so integrity there is restored backward by the recorded snapshots.
+ * Advance one tick. Day: contact arms the collapse, integrity drains over
+ * `collapseDelaySeconds` to zero, and the crumble stops colliding. Night:
+ * the countdown rewinds one tick, restoring integrity backward — the same
+ * retrace `Projectile` plays for direct callers, while `Sim` (which owns a
+ * RewindBuffer) skips this branch and reads the restored frame instead.
  */
 export function stepCrumble(
   state: CrumbleState,
@@ -142,7 +152,25 @@ export function stepCrumble(
   player: PlayerState | null,
   mode: GameMode = 'day',
 ): void {
-  if (mode !== 'day' || !isCrumbleInMode(def, mode)) return;
+  if (!isCrumbleInMode(def, mode)) return;
+  const nightDelay = collapseTicks(def);
+
+  if (mode === 'night') {
+    const elapsed = Math.max(0, (state.elapsedTicks ?? 0) - 1);
+    state.elapsedTicks = elapsed;
+    state.goneTicks = 0;
+    if (elapsed === 0) {
+      state.integrity = 1;
+      state.collapsed = false;
+      state.triggered = false;
+      return;
+    }
+    if (elapsed < nightDelay) state.collapsed = false;
+    state.integrity = state.collapsed
+      ? 0
+      : integrityFor(elapsed, nightDelay);
+    return;
+  }
 
   if (state.collapsed) {
     const restore = restoreTicks(def);
@@ -164,6 +192,7 @@ export function stepCrumble(
   const delay = collapseTicks(def);
   const elapsed = Math.min(delay, (state.elapsedTicks ?? 0) + 1);
   state.elapsedTicks = elapsed;
+  state.integrity = integrityFor(elapsed, delay);
   if (delay <= 0 || elapsed >= delay) {
     state.integrity = 0;
     state.collapsed = true;
@@ -178,7 +207,6 @@ export function updateCrumbles(
   player: PlayerState | null,
   mode: GameMode = 'day',
 ): void {
-  if (mode !== 'day') return;
   for (const def of level.crumbles) {
     const state = world.crumbles.find((candidate) => candidate.id === def.id);
     if (!state) continue;

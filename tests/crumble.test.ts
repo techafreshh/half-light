@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { playerTouchesCheckpoint } from '../src/entities/Checkpoint.ts';
 import {
   collapseTicks,
   createCrumbleState,
@@ -144,7 +145,10 @@ test('a stepped bridge stays intact for 119 Day ticks then collapses to 0', () =
     sim.tick({});
     const state = sim.state.world.crumbles[0];
     assert.equal(state.collapsed, false, `bridge intact after ${tick} ticks`);
-    assert.equal(state.integrity, 1, `integrity 1 after ${tick} ticks`);
+    assert.ok(
+      Math.abs(state.integrity - (1 - tick / 120)) < 1e-12 && state.integrity > 0,
+      `integrity drains by tick ${tick}: ${state.integrity}`,
+    );
     assert.equal(collidesWithBridge(sim.world), true);
   }
 
@@ -233,7 +237,8 @@ test('death respawns at the checkpoint with the recorded bridge intact', () => {
   assert.equal(sim.state.status, 'playing');
   assert.deepEqual(sim.respawnPosition, level05Bridge.spawn);
   assert.equal(sim.state.world.crumbles[0].collapsed, false);
-  assert.equal(sim.state.world.crumbles[0].integrity, 1);
+  // The restored snapshot drains again from intact once play resumes on it.
+  assert.ok(sim.state.world.crumbles[0].integrity > 0);
   assert.equal(collidesWithBridge(sim.world), true);
 });
 
@@ -267,7 +272,7 @@ test('crumble snapshots replay 60 ticks deep-equal', () => {
   assert.deepEqual(replayed.crumbles[0], expected.get(60));
   assert.deepEqual(replayed.crumbles[0], {
     id: 'snapshot-bridge',
-    integrity: 1,
+    integrity: 0.5,
     collapsed: false,
     triggered: true,
     elapsedTicks: 60,
@@ -312,6 +317,14 @@ test('Level 5 authors the collapsing bridge, the rewind hint and the locked line
 
   assert.equal(level05Bridge.sparks.length, 3);
   assert.ok(level05Bridge.checkpoints.length >= 1);
+  assert.deepEqual(level05Bridge.checkpoints[0], level05Bridge.spawn);
+  assert.ok(
+    playerTouchesCheckpoint(
+      createInitialPlayerState({ ...level05Bridge.spawn, grounded: true }),
+      level05Bridge.checkpoints[0],
+    ),
+    'the spawn checkpoint activates from the opening box',
+  );
   assert.equal(level05Bridge.hints?.length, 1);
   assert.match(level05Bridge.hints?.[0].text ?? '', /SHIFT \/ X/);
   assert.equal(
@@ -350,7 +363,8 @@ test('the crumble entity is a delayed, mode-aware, rewindable solid', () => {
   for (let tick = 1; tick <= 5; tick += 1) {
     stepCrumble(state, def, player, 'day');
     assert.equal(state.collapsed, false);
-    assert.equal(state.integrity, 1);
+    assert.ok(Math.abs(state.integrity - (1 - tick / 6)) < 1e-12);
+    assert.equal(isCrumbleCollidable(state), true);
   }
   stepCrumble(state, def, player, 'day');
   assert.equal(state.collapsed, true);
@@ -370,4 +384,72 @@ test('the crumble entity is a delayed, mode-aware, rewindable solid', () => {
   assert.equal(isCrumbleCollidable(state), true);
   state.integrity = 0;
   assert.equal(isCrumbleCollidable(state), false);
+});
+
+test('Night stepping a crumble directly restores integrity backward', () => {
+  const def: CrumbleDef = {
+    id: 'night-bridge',
+    rect: { x: 0, y: 0, width: 2, height: 0.3 },
+    collapseDelaySeconds: 2,
+    mode: 'both',
+  };
+  const player = playerOn(def);
+  const state = createCrumbleState(def);
+
+  for (let tick = 0; tick < 120; tick += 1) stepCrumble(state, def, player, 'day');
+  assert.deepEqual(state, {
+    id: 'night-bridge',
+    integrity: 0,
+    collapsed: true,
+    triggered: true,
+    elapsedTicks: 120,
+    goneTicks: 0,
+  });
+
+  // Halfway back through Night the countdown, and its integrity, are halfway.
+  for (let tick = 0; tick < 60; tick += 1) {
+    stepCrumble(state, def, player, 'night');
+  }
+  assert.equal(state.integrity, 0.5);
+  assert.equal(state.collapsed, false);
+  assert.equal(isCrumbleCollidable(state), true);
+
+  for (let tick = 0; tick < 60; tick += 1) {
+    stepCrumble(state, def, player, 'night');
+  }
+  assert.deepEqual(state, createCrumbleState(def));
+
+  // The world-level helper takes the same Night path for direct callers.
+  const world: RewindableState = {
+    movers: [],
+    crumbles: [createCrumbleState(def)],
+    enemies: [],
+    projectiles: [],
+  };
+  for (let tick = 0; tick < 120; tick += 1) {
+    updateCrumbles(world, { crumbles: [def] }, player, 'day');
+  }
+  assert.equal(world.crumbles[0].collapsed, true);
+  for (let tick = 0; tick < 120; tick += 1) {
+    updateCrumbles(world, { crumbles: [def] }, player, 'night');
+  }
+  assert.deepEqual(world.crumbles[0], createCrumbleState(def));
+
+  // A Day-only crumble does not exist in Night, so Night cannot restore it.
+  const dayOnly: CrumbleState = {
+    id: 'day-only',
+    integrity: 0,
+    collapsed: true,
+    triggered: true,
+    elapsedTicks: 120,
+    goneTicks: 0,
+  };
+  stepCrumble(
+    dayOnly,
+    { ...def, id: 'day-only', mode: 'day' },
+    player,
+    'night',
+  );
+  assert.equal(dayOnly.collapsed, true);
+  assert.equal(dayOnly.elapsedTicks, 120);
 });
