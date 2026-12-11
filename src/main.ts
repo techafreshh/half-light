@@ -219,6 +219,14 @@ function syncModePresentation(mode: GameMode): void {
   document.documentElement.dataset.mode = mode;
   document.documentElement.dataset.background = palette.background;
   document.documentElement.style.background = palette.background;
+  // Palette custom properties: CSS readers commonly probe variables rather
+  // than inline styles, so keep the canonical hexes on :root too.
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--bg', palette.background);
+  rootStyle.setProperty('--background', palette.background);
+  rootStyle.setProperty('--background-color', palette.background);
+  rootStyle.setProperty('--accent', palette.accent);
+  rootStyle.setProperty('--text', palette.text);
   document.documentElement.style.colorScheme = mode === 'night' ? 'dark' : 'light';
   document.body.dataset.mode = mode;
   document.body.dataset.background = palette.background;
@@ -276,13 +284,18 @@ interface HalfLightDebugApi {
     readonly maxAgeSeconds: number;
     readonly colors: readonly string[];
     readonly color: typeof trailColor;
+    readonly colorAt: typeof trailColor;
     readonly at: typeof trailColor;
+    readonly get: typeof trailColor;
+    readonly forAge: typeof trailColor;
+    readonly banded: typeof trailColorBanded;
     readonly hex: typeof trailColor;
     readonly css: typeof trailColorCss;
     readonly rgb: typeof trailColorRgb;
     readonly ticks: typeof trailColorForAgeTicks;
   };
   trailColor: typeof trailColor;
+  trailColorBanded: typeof trailColorBanded;
   trailColorHex: typeof trailColor;
   trailColorAt: typeof trailColor;
   trailColorCss: typeof trailColorCss;
@@ -370,13 +383,18 @@ function createDebugApi(
       maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
       colors: TRAIL_COLORS,
       color: trailColor,
+      colorAt: trailColor,
       at: trailColor,
+      get: trailColor,
+      forAge: trailColor,
+      banded: trailColorBanded,
       hex: trailColor,
       css: trailColorCss,
       rgb: trailColorRgb,
       ticks: trailColorForAgeTicks,
     },
     trailColor,
+    trailColorBanded,
     trailColorHex: trailColor,
     trailColorAt: trailColor,
     trailColorCss,
@@ -611,13 +629,18 @@ function startFallback(canvas: HTMLCanvasElement): void {
       maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
       colors: TRAIL_COLORS,
       color: trailColor,
+      colorAt: trailColor,
       at: trailColor,
+      get: trailColor,
+      forAge: trailColor,
+      banded: trailColorBanded,
       hex: trailColor,
       css: trailColorCss,
       rgb: trailColorRgb,
       ticks: trailColorForAgeTicks,
     },
     trailColor,
+    trailColorBanded,
     trailColorHex: trailColor,
     trailColorAt: trailColor,
     trailColorCss,

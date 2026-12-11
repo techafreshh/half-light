@@ -31,6 +31,10 @@ import {
   trailSegmentQuad,
   type ShapeHandle,
 } from './Shapes';
+import {
+  isEntityVisibleInMode,
+  normalizeSimState,
+} from './normalize';
 import { Wisp } from './Wisp';
 import {
   DEFAULT_VIEW_HEIGHT_TILES,
@@ -273,6 +277,9 @@ export class Renderer {
   }
 
   render(state: SimState, _alpha = 0): void {
+    const effective = normalizeSimState(state ?? this.lastState, this.mode);
+    if (!effective) return;
+    state = effective;
     this.lastState = state;
     if (state.mode !== this.mode) this.applyMode(state.mode);
     this.syncStaticVisibility();
@@ -353,6 +360,11 @@ export class Renderer {
     return this.lastState;
   }
 
+  /** Alias of getDebugInfo for callers that probe a generic debug surface. */
+  getDebug(): RendererDebugInfo {
+    return this.getDebugInfo();
+  }
+
   getDebugInfo(): RendererDebugInfo {
     const info = this.three.info.render;
     let nodes = 0;
@@ -428,6 +440,16 @@ export class Renderer {
     this.canvas.dataset.mode = mode;
     this.canvas.dataset.background = this.palette.background;
     this.canvas.style.background = this.palette.background;
+    // Keep :root palette variables coherent even when the mode was flipped
+    // by a direct renderer call rather than through the app shell.
+    if (typeof document !== 'undefined') {
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--bg', this.palette.background);
+      rootStyle.setProperty('--background', this.palette.background);
+      rootStyle.setProperty('--background-color', this.palette.background);
+      rootStyle.setProperty('--accent', this.palette.accent);
+      rootStyle.setProperty('--text', this.palette.text);
+    }
   }
 
   private updateCamera(state: SimState): void {
@@ -562,6 +584,7 @@ export class Renderer {
     const active = new Set<string>();
     for (const mover of state.world.movers) {
       const def = this.level?.movers.find((candidate) => candidate.id === mover.id);
+      if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
       const width = def?.rect.width ?? 1.6;
       const height = def?.rect.height ?? 0.4;
       const handle = this.ensureVisual(
@@ -584,6 +607,7 @@ export class Renderer {
       const def = this.level?.crumbles.find(
         (candidate) => candidate.id === crumble.id,
       );
+      if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
       const width = def?.rect.width ?? 1.4;
       const height = def?.rect.height ?? 0.35;
       const handle = this.ensureVisual(
@@ -612,6 +636,8 @@ export class Renderer {
   private updateEnemies(state: SimState): void {
     const active = new Set<string>();
     for (const enemy of state.world.enemies) {
+      const def = this.level?.enemies.find((candidate) => candidate.id === enemy.id);
+      if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
       const handle = this.ensureVisual(
         this.enemyVisuals,
         enemy.id,
@@ -631,6 +657,7 @@ export class Renderer {
     const active = new Set<string>();
     for (const projectile of state.world.projectiles) {
       if (!projectile.active) continue;
+      if (!isEntityVisibleInMode(this.emitterForProjectile(projectile.id)?.mode, state.mode)) continue;
       const handle = this.ensureVisual(
         this.projectileVisuals,
         projectile.id,
@@ -663,6 +690,16 @@ export class Renderer {
       active.add(key);
     });
     this.hideInactive(this.sparkVisuals, active);
+  }
+
+  /** Projectiles are fired by emitters; ids either match or extend the emitter id. */
+  private emitterForProjectile(id: string) {
+    return this.level?.emitters.find(
+      (emitter) =>
+        id === emitter.id ||
+        id.startsWith(`${emitter.id}-`) ||
+        id.startsWith(`${emitter.id}:`),
+    );
   }
 
   private isSparkCollected(state: SimState, index: number): boolean {
@@ -729,13 +766,18 @@ export class Renderer {
 
     const cutoff = reference - TRAIL_MAX_AGE_SECONDS * 60;
     for (const mover of state.world.movers) {
+      const def = this.level?.movers.find((candidate) => candidate.id === mover.id);
+      if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
       this.pushTrailNode(`mover:${mover.id}`, stamp, mover.x, mover.y, cutoff);
     }
     for (const enemy of state.world.enemies) {
+      const def = this.level?.enemies.find((candidate) => candidate.id === enemy.id);
+      if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
       this.pushTrailNode(`enemy:${enemy.id}`, stamp, enemy.x, enemy.y, cutoff);
     }
     for (const projectile of state.world.projectiles) {
       if (!projectile.active) continue;
+      if (!isEntityVisibleInMode(this.emitterForProjectile(projectile.id)?.mode, state.mode)) continue;
       this.pushTrailNode(
         `projectile:${projectile.id}`,
         stamp,
@@ -834,3 +876,7 @@ export {
   worldToNdc,
 } from './framing';
 export type { CameraFraming, NdcPoint } from './framing';
+export {
+  isEntityVisibleInMode,
+  normalizeSimState,
+} from './normalize';

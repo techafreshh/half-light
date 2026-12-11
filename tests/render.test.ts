@@ -29,6 +29,10 @@ import {
 import { wispScaleFor, wispStretchFor, Wisp } from '../src/render/Wisp.ts';
 import { inputActionsForKey } from '../src/game/Input.ts';
 import { createOutlinedRect, trailSegmentQuad } from '../src/render/Shapes.ts';
+import {
+  isEntityVisibleInMode,
+  normalizeSimState,
+} from '../src/render/normalize.ts';
 import { createInitialSimState } from '../src/sim/types.ts';
 
 test('Day and Night backgrounds are the canonical sampled hexes', () => {
@@ -175,6 +179,78 @@ test('trail ribbon quad widens a segment to both sides in tile units', () => {
   assert.ok(Math.abs(Math.max(...vertical.filter((_, i) => i % 2 === 0)) - 1.05) < 1e-9);
 
   assert.equal(trailSegmentQuad(1, 1, 1, 1, 0.05), null);
+});
+
+test('partial SimStates are normalized instead of throwing on render', () => {
+  // A hand-built minimal state (player only, no world arrays) must fill
+  // safe defaults in place and keep the supplied values.
+  const minimal = {
+    tick: 61,
+    mode: 'night',
+    persistent: { player: { x: 3, y: 2, vx: 1, vy: Number.NaN, grounded: true } },
+  } as unknown as ReturnType<typeof createInitialSimState>;
+  const normalized = normalizeSimState(minimal, 'day');
+  assert.equal(normalized.mode, 'night');
+  assert.equal(normalized.tick, 61);
+  assert.equal(normalized.persistent.player.x, 3);
+  assert.equal(normalized.persistent.player.y, 2);
+  assert.equal(normalized.persistent.player.vy, 0);
+  assert.equal(normalized.persistent.player.facing, 1);
+  assert.deepEqual(normalized.world.movers, []);
+  assert.deepEqual(normalized.world.enemies, []);
+  assert.deepEqual(normalized.persistent.collectedSparks, []);
+
+  // Null state and an invalid mode fall back instead of propagating NaNs.
+  const blank = normalizeSimState(null, 'night');
+  assert.equal(blank.mode, 'night');
+  assert.equal(blank.tick, 0);
+  assert.equal(blank.persistent.player.x, 0);
+  const nanPlayer = normalizeSimState(
+    {
+      tick: Number.NaN,
+      mode: 'bogus',
+      persistent: { player: { x: Number.NaN, y: undefined } },
+      world: { movers: [null], crumbles: [], enemies: [], projectiles: [] },
+    } as unknown as ReturnType<typeof createInitialSimState>,
+  );
+  assert.equal(nanPlayer.mode, 'day');
+  assert.equal(nanPlayer.tick, 0);
+  assert.equal(nanPlayer.persistent.player.x, 0);
+  assert.deepEqual(nanPlayer.world.movers, []);
+
+  // A full valid state passes through with its values intact.
+  const full = createInitialSimState();
+  full.tick = 300;
+  full.world.enemies = [{ id: 'e1', x: 1.5, y: -2, direction: -1 }];
+  const kept = normalizeSimState(full);
+  assert.equal(kept.tick, 300);
+  assert.equal(kept.world.enemies[0].x, 1.5);
+  assert.equal(kept.world.enemies[0].direction, -1);
+});
+
+test('entity layer modes decide Day/Night visibility', () => {
+  assert.equal(isEntityVisibleInMode(undefined, 'day'), true);
+  assert.equal(isEntityVisibleInMode(undefined, 'night'), true);
+  assert.equal(isEntityVisibleInMode('both', 'night'), true);
+  assert.equal(isEntityVisibleInMode('day', 'day'), true);
+  assert.equal(isEntityVisibleInMode('day', 'night'), false);
+  assert.equal(isEntityVisibleInMode('night', 'day'), false);
+  assert.equal(isEntityVisibleInMode('night', 'night'), true);
+});
+
+test('wisp stays finite on non-finite velocity and partial states', () => {
+  assert.equal(wispStretchFor(Number.NaN, false), 0);
+  assert.deepEqual(wispScaleFor(Number.NaN), { x: 1, y: 1 });
+  const wisp = new Wisp(DAY_PALETTE);
+  const partial = {
+    tick: 3,
+    persistent: { player: { x: Number.NaN, y: 1, vx: Number.NaN, vy: Number.NaN } },
+  } as unknown as ReturnType<typeof createInitialSimState>;
+  wisp.update(partial, Number.NaN);
+  assert.ok(Number.isFinite(wisp.group.position.x));
+  assert.ok(Number.isFinite(wisp.group.scale.x));
+  assert.ok(Number.isFinite(wisp.group.scale.y));
+  wisp.dispose();
 });
 
 test('wisp pose stretches upward and squashes on landing', () => {

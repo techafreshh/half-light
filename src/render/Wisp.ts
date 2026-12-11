@@ -12,7 +12,7 @@ import type { GameMode, SimState } from '../sim/types';
 
 /** Velocity-to-stretch mapping, kept pure so it is testable without WebGL. */
 export function wispStretchFor(velocityY: number, grounded: boolean): number {
-  if (grounded) return 0;
+  if (grounded || !Number.isFinite(velocityY)) return 0;
   const normalized = Math.max(-1, Math.min(1, velocityY / 14));
   return normalized;
 }
@@ -23,7 +23,9 @@ export interface WispScale {
 }
 
 export function wispScaleFor(stretch: number): WispScale {
-  const amount = Math.max(-1, Math.min(1, stretch));
+  const amount = Number.isFinite(stretch)
+    ? Math.max(-1, Math.min(1, stretch))
+    : 0;
   return {
     x: 1 - amount * 0.16,
     y: 1 + amount * 0.2,
@@ -118,26 +120,33 @@ export class Wisp {
   }
 
   update(state: SimState, deltaSeconds: number): void {
-    const player = state.persistent.player;
-    this.group.position.set(player.x, player.y, 0.4);
+    const player = state.persistent?.player;
+    const x = Number.isFinite(player?.x) ? (player?.x as number) : 0;
+    const y = Number.isFinite(player?.y) ? (player?.y as number) : 0;
+    const vx = Number.isFinite(player?.vx) ? (player?.vx as number) : 0;
+    const vy = Number.isFinite(player?.vy) ? (player?.vy as number) : 0;
+    const grounded = Boolean(player?.grounded);
+    const dt =
+      Number.isFinite(deltaSeconds) && deltaSeconds > 0 ? deltaSeconds : 0;
+    this.group.position.set(x, y, 0.4);
 
     if (state.tick !== this.lastTick) {
-      if (player.grounded && !this.wasGrounded) this.landPulse = -0.55;
-      this.wasGrounded = player.grounded;
+      if (grounded && !this.wasGrounded) this.landPulse = -0.55;
+      this.wasGrounded = grounded;
       this.lastTick = state.tick;
     }
 
-    this.landPulse += (0 - this.landPulse) * (1 - Math.exp(-11 * deltaSeconds));
-    const target = wispStretchFor(player.vy, player.grounded) + this.landPulse;
-    this.stretch += (target - this.stretch) * (1 - Math.exp(-15 * deltaSeconds));
+    this.landPulse += (0 - this.landPulse) * (1 - Math.exp(-11 * dt));
+    const target = wispStretchFor(vy, grounded) + this.landPulse;
+    this.stretch += (target - this.stretch) * (1 - Math.exp(-15 * dt));
     const scale = wispScaleFor(this.stretch);
     this.group.scale.set(scale.x, scale.y, 1);
 
-    const mixStep = 1 - Math.exp(-13 * deltaSeconds);
+    const mixStep = 1 - Math.exp(-13 * dt);
     this.accentMix = Math.min(1, this.accentMix + mixStep);
     this.applyAccent(this.accentMix);
 
-    const glowPulse = 1 + Math.min(1, Math.abs(player.vx) / 9) * 0.08;
+    const glowPulse = 1 + Math.min(1, Math.abs(vx) / 9) * 0.08;
     this.glow.scale.setScalar(glowPulse);
   }
 
