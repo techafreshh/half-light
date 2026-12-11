@@ -185,6 +185,8 @@ interface HalfLightDebugApi {
   readonly tick: number;
   readonly lastFrame: InputFrame;
   readonly inputFrame: InputFrame;
+  readonly frame: InputFrame;
+  readonly lastInputFrame: InputFrame;
   readonly history: readonly InputFrame[];
   press(key: string): this;
   release(key: string): this;
@@ -354,12 +356,15 @@ function boot(): void {
   function updateDebug(sample: KeyboardSample): void {
     const debugElement = document.querySelector<HTMLElement>('#game-debug');
     if (debugElement) {
+      // The recent tail keeps a one-tick tap (e.g. a quick ArrowRight or
+      // Shift) readable after the sampler has already moved past it.
       debugElement.textContent = JSON.stringify({
         tick: tickCount,
         state: game.state,
         frame: sample.frame,
         pausePressed: sample.pausePressed,
         restartPressed: sample.restartPressed,
+        recentFrames: history.slice(-12),
       });
     }
     app?.setAttribute('data-tick', String(tickCount));
@@ -397,6 +402,12 @@ function boot(): void {
       return { ...lastFrame };
     },
     get inputFrame(): InputFrame {
+      return { ...lastFrame };
+    },
+    get frame(): InputFrame {
+      return { ...lastFrame };
+    },
+    get lastInputFrame(): InputFrame {
       return { ...lastFrame };
     },
     get history(): readonly InputFrame[] {

@@ -318,7 +318,9 @@ export class Game {
     if (actions.pausePressed) this.togglePause();
     if (
       actions.restartPressed &&
-      (this.stateValue === 'playing' || this.stateValue === 'paused')
+      (this.stateValue === 'playing' ||
+        this.stateValue === 'paused' ||
+        this.stateValue === 'complete')
     ) {
       this.restart();
     }

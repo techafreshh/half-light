@@ -72,6 +72,14 @@ test('keyboard pause and restart edges drive the shell state machine', () => {
 
   game.transition('grid');
   assert.equal(game.handleInput(frame, { restartPressed: true }), 'grid');
+
+  game.start(4);
+  game.completeLevel();
+  assert.equal(
+    game.handleInput(frame, { restartPressed: true }),
+    'playing',
+    'R on the complete card replays the level',
+  );
 });
 
 test('restart returns from Paused and stays Playing when already playing', () => {
