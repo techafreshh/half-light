@@ -11,6 +11,10 @@ import {
   playerTouchesSpark,
   sparkMask,
 } from '../entities/Spark.ts';
+import {
+  createInitialProjectiles,
+  stepProjectiles,
+} from '../entities/Projectile.ts';
 import type { InputFrame } from '../input/InputFrame.ts';
 import type { LevelDef, Rect, SolidDef, Vec2 } from '../levels/types.ts';
 import type { SimEvent } from './events.ts';
@@ -200,6 +204,12 @@ export class Sim {
     const state = createInitialSimState({
       persistent: createInitialPersistentState({ player }),
     });
+    // Tick 0 is live history: the cannon's first round sits at the muzzle so a
+    // rewind to the opening frame restores a bullet, not an empty lane.
+    state.world.projectiles = createInitialProjectiles(
+      this.world.level,
+      state.mode,
+    );
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
     this.rewindBuffer.record(state.world, 0);
@@ -413,6 +423,17 @@ export class Sim {
 
     if (result.jumped) events.push('Jumped');
     if (result.landed && !wasGrounded) events.push('Landed');
+
+    if (this.state.mode === 'day') {
+      // The buffer's clock is the level timeline, so emitter fire ticks follow
+      // the true branch after a Night excursion instead of the never-rewound
+      // sim tick. Night restores bullets from the ring and never re-fires.
+      stepProjectiles(this.state.world, this.world.level, {
+        mode: 'day',
+        tick: this.rewindBuffer.cursorTick + 1,
+        dt,
+      });
+    }
 
     this.state.tick += 1;
     this.state.persistent.timerTicks += 1;
