@@ -1,5 +1,5 @@
 import type { MoverDef, Rect, Vec2 } from '../levels/types.ts';
-import type { MoverState } from '../sim/types.ts';
+import type { MoverState, PlayerState } from '../sim/types.ts';
 
 /** Movers advance on the same fixed 60 Hz clock as the rest of the sim. */
 export const MOVER_TICKS_PER_SECOND = 60;
@@ -213,6 +213,47 @@ export function moverRect(
     width: def.rect?.width ?? 1,
     height: def.rect?.height ?? 0.4,
   };
+}
+
+/** A grounded rider's feet may sit this far from the platform top. */
+export const MOVER_RIDE_TOLERANCE = 0.06;
+
+/** Collision box plus ground flag, with `x`/`y` at the bottom-left corner. */
+export interface MoverRider {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  grounded: boolean;
+}
+
+/** True while the rider's feet are on the mover's top surface. */
+export function riderOnMover(
+  rider: MoverRider,
+  def: Pick<MoverDef, 'rect'>,
+  state: Pick<MoverState, 'x' | 'y'>,
+  tolerance = MOVER_RIDE_TOLERANCE,
+): boolean {
+  if (!rider.grounded) return false;
+  const rect = moverRect(def, state);
+  return (
+    Math.abs(rider.y - (rect.y + rect.height)) <= tolerance &&
+    rider.x + rider.width > rect.x &&
+    rider.x < rect.x + rect.width
+  );
+}
+
+/**
+ * Carry a rider by the mover's full displacement this tick. Applying both
+ * axes is what keeps a lift rider aboard while it travels vertically.
+ */
+export function carryPlayerWithMover(
+  player: Pick<PlayerState, 'x' | 'y'>,
+  before: Pick<MoverState, 'x' | 'y'>,
+  after: Pick<MoverState, 'x' | 'y'>,
+): void {
+  player.x += after.x - before.x;
+  player.y += after.y - before.y;
 }
 
 /** Aliases for vocabulary used by other entity modules and callers. */

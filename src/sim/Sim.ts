@@ -10,7 +10,11 @@ import {
   updateCrumbles,
 } from '../entities/Crumble.ts';
 import { enterGoal } from '../entities/Goal.ts';
-import { advanceMover, moverRect } from '../entities/Mover.ts';
+import {
+  advanceMover,
+  carryPlayerWithMover,
+  riderOnMover,
+} from '../entities/Mover.ts';
 import {
   collectSpark,
   isSparkCollected,
@@ -32,8 +36,6 @@ import {
   cloneRewindableState,
 } from './RewindBuffer.ts';
 import {
-  PLAYER_HEIGHT,
-  PLAYER_WIDTH,
   World,
   overlaps,
   playerAabb,
@@ -243,21 +245,17 @@ export class Sim {
    */
   private captureMoverCarry(mode: GameMode) {
     const player = this.state.persistent.player;
-    const bottom = player.y - PLAYER_HEIGHT / 2;
+    const rider = { ...playerAabb(player), grounded: player.grounded };
     const before = new Map<string, { x: number; y: number; standing: boolean }>();
     for (const mover of this.state.world.movers) {
       const def = this.world.level.movers.find(
         (candidate) => candidate.id === mover.id,
       );
-      let standing = false;
-      if (def && player.grounded && this.world.isActive(def, mode)) {
-        const rect = moverRect(def, mover);
-        const top = rect.y + rect.height;
-        standing =
-          Math.abs(bottom - top) <= 0.06 &&
-          player.x + PLAYER_WIDTH / 2 > rect.x &&
-          player.x - PLAYER_WIDTH / 2 < rect.x + rect.width;
-      }
+      const standing = Boolean(
+        def &&
+          this.world.isActive(def, mode) &&
+          riderOnMover(rider, def, mover),
+      );
       before.set(mover.id, { x: mover.x, y: mover.y, standing });
     }
     return before;
@@ -271,8 +269,7 @@ export class Sim {
     for (const mover of this.state.world.movers) {
       const prior = before.get(mover.id);
       if (!prior?.standing) continue;
-      player.x += mover.x - prior.x;
-      player.y += mover.y - prior.y;
+      carryPlayerWithMover(player, prior, mover);
       return;
     }
   }
