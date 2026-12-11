@@ -1,4 +1,6 @@
 import { AudioEngine, createWebAudioContext } from './audio/AudioEngine';
+import { isDoorOpen, openDoor } from './entities/Door';
+import { applySparkMask, sparkMask } from './entities/Spark';
 import { Game, type GameState } from './game/Game';
 import { startLoop } from './game/Loop';
 import {
@@ -28,13 +30,14 @@ import {
 } from './render/Palette';
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
 import type { PostFx, PostFxDebugState } from './render/PostFx';
-import { Sim } from './sim/Sim';
+import { FALL_OUT_DEPTH, Sim } from './sim/Sim';
 import {
   createInitialSimState,
   type GameMode,
   type SimState,
 } from './sim/types';
 import { SaveStore } from './storage/SaveStore';
+import { Hud, type HudState } from './ui/Hud';
 import { Title, type TitleAction } from './ui/Title';
 
 interface LevelSlot {
@@ -327,10 +330,13 @@ interface HalfLightDebugApi {
   readonly game: Game;
   readonly keyboard: Keyboard;
   readonly title: Title;
+  readonly hud: Hud;
   readonly audio: AudioEngine;
   readonly audioEngine: AudioEngine;
   readonly levels: readonly LevelSlot[];
   readonly level: LevelDef;
+  readonly sim: Sim | null;
+  readonly activeSim: Sim | null;
   readonly state: GameState | SimState;
   readonly simState: SimState;
   readonly renderState: SimState;
@@ -357,6 +363,18 @@ interface HalfLightDebugApi {
   startLevel(index: number): void;
   getState(): SimState;
   getGameState(): GameState;
+  getHudState(): HudState;
+  getHud(): Hud;
+  collectSpark(index?: number): boolean;
+  activateCheckpoint(index?: number): boolean;
+  die(): boolean;
+  kill(): boolean;
+  respawn(): void;
+  openDoor(): boolean;
+  isDoorOpen(): boolean;
+  getRespawn(): { x: number; y: number };
+  getSparkMask(): number;
+  getKillPlane(): number;
   getDebugInfo(): RendererDebugInfo | null;
   getBackground(): string;
   getBackgroundHex(): string;
@@ -450,6 +468,7 @@ function boot(): void {
   const screens = Array.from(
     document.querySelectorAll<HTMLElement>('[data-screen]'),
   );
+  const hud = new Hud();
   const saveStore = new SaveStore();
   const audio = new AudioEngine({
     context: createWebAudioContext(),
@@ -721,6 +740,21 @@ function boot(): void {
     renderGrid();
   }
 
+  /** Sparks are stored as the per-level 3-bit mask the save schema defines. */
+  function persistSparkProgress(): void {
+    if (!activeSim || !activeDef) return;
+    const mask = sparkMask(activeSim.state, activeDef.id);
+    const saved = saveStore.loadSparks();
+    if (saved[activeDef.id] === mask) return;
+    saved[activeDef.id] = mask;
+    saveStore.saveSparks(saved);
+  }
+
+  function seedSavedSparks(sim: Sim, level: LevelDef): void {
+    const mask = saveStore.loadSparks()[level.id] ?? 0;
+    if (mask) applySparkMask(sim.state, mask, level.id);
+  }
+
   function renderGrid(): void {
     if (!gridElement) return;
     const fragment = document.createDocumentFragment();
@@ -758,8 +792,10 @@ function boot(): void {
       activeSim = new Sim(activeDef, {
         assist: saveStore.loadSettings().assist,
       });
+      seedSavedSparks(activeSim, activeDef);
       renderer?.setLevel(activeDef);
       setMode('day');
+      hud.update(activeSim.state);
       return;
     }
     resetPreview();
@@ -780,6 +816,9 @@ function boot(): void {
       activeSim = new Sim(entry.def, {
         assist: saveStore.loadSettings().assist,
       });
+      // Collected sparks are level progress, not run state: a replay starts
+      // with the saved bitmask already restored.
+      seedSavedSparks(activeSim, entry.def);
       // The preview mirror stays on Day so shell backdrops never inherit Night.
       simState.mode = 'day';
       renderer?.setLevel(entry.def);
@@ -795,6 +834,7 @@ function boot(): void {
       resetPreview('day');
     }
     game.start(safe);
+    hud.update(currentSimState());
     drawFrame();
   }
 
@@ -932,6 +972,7 @@ function boot(): void {
       }
       for (const event of events) {
         audio.handleEvent(event);
+        if (event === 'SparkCollected') persistSparkProgress();
         if (event === 'GoalReached') {
           populateCompleteCard();
           game.completeLevel();
@@ -953,7 +994,19 @@ function boot(): void {
         audio.play('jump');
       }
     }
+    hud.update(currentSimState());
     updateDebug(sample);
+  }
+
+  function fallbackKillPlane(): number {
+    const level = activeDef ?? PREVIEW_LEVEL;
+    let lowest = Infinity;
+    for (const solid of level.solids) {
+      lowest = Math.min(lowest, solid.y);
+    }
+    return (
+      (Number.isFinite(lowest) ? lowest : level.spawn.y) - FALL_OUT_DEPTH
+    );
   }
 
   function createDebugApi(stateFocus: 'game' | 'sim'): HalfLightDebugApi {
@@ -961,6 +1014,7 @@ function boot(): void {
       game,
       keyboard,
       title,
+      hud,
       audio,
       audioEngine: audio,
       levels: LEVEL_SLOTS,
@@ -972,6 +1026,12 @@ function boot(): void {
       },
       get simState(): SimState {
         return currentSimState();
+      },
+      get sim(): Sim | null {
+        return activeSim;
+      },
+      get activeSim(): Sim | null {
+        return activeSim;
       },
       get renderState(): SimState {
         return currentSimState();
@@ -1048,6 +1108,66 @@ function boot(): void {
       },
       getGameState(): GameState {
         return game.state;
+      },
+      getHudState(): HudState {
+        return hud.state;
+      },
+      getHud(): Hud {
+        return hud;
+      },
+      collectSpark(index: number = -1): boolean {
+        if (!activeSim) return false;
+        let target = index;
+        if (target < 0) target = activeSim.sparkMask === 7 ? -1 : 0;
+        if (target < 0) return false;
+        const collected = activeSim.collectSparkAt(target);
+        if (collected) persistSparkProgress();
+        hud.update(activeSim.state);
+        return collected;
+      },
+      activateCheckpoint(index: number = 0): boolean {
+        if (!activeSim) return false;
+        const activated = activeSim.activateCheckpointAt(index);
+        hud.update(activeSim.state);
+        return activated;
+      },
+      die(): boolean {
+        if (!activeSim) return false;
+        const died = activeSim.die();
+        hud.update(activeSim.state);
+        return died;
+      },
+      kill(): boolean {
+        if (!activeSim) return false;
+        const died = activeSim.kill();
+        hud.update(activeSim.state);
+        return died;
+      },
+      respawn(): void {
+        activeSim?.respawnNow();
+        hud.update(currentSimState());
+      },
+      openDoor(): boolean {
+        if (!activeSim || !activeDef) return false;
+        const opened = openDoor(activeSim.state, activeDef.id);
+        hud.update(activeSim.state);
+        return opened;
+      },
+      isDoorOpen(): boolean {
+        if (!activeSim || !activeDef) return false;
+        return isDoorOpen(activeSim.state, activeDef.id);
+      },
+      getRespawn(): { x: number; y: number } {
+        return activeSim?.respawnPosition ?? {
+          x: (activeDef ?? PREVIEW_LEVEL).spawn.x,
+          y: (activeDef ?? PREVIEW_LEVEL).spawn.y,
+        };
+      },
+      getSparkMask(): number {
+        return activeSim?.sparkMask ?? 0;
+      },
+      getKillPlane(): number {
+        return activeSim?.killPlane ?? fallbackKillPlane();
       },
       getDebugInfo(): RendererDebugInfo | null {
         return renderer?.getDebugInfo() ?? null;

@@ -324,6 +324,28 @@
         backdrop-filter: blur(6px);
       }
 
+      .hud-stats {
+        display: flex;
+        align-items: baseline;
+        gap: 0.4rem;
+        padding-right: 0.3rem;
+        font-size: 0.7rem;
+        font-weight: 750;
+        letter-spacing: 0.05em;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+
+      .hud-timer {
+        min-width: 2.4em;
+        text-align: right;
+      }
+
+      .hud-deaths {
+        color: color-mix(in srgb, var(--ink) 72%, var(--cream));
+      }
+
       .hud-status {
         display: flex;
         align-items: center;
@@ -513,6 +535,11 @@
         </section>
 
         <section id="screen-playing" class="hud" data-screen="playing" aria-label="Playing" hidden>
+          <div id="hud-stats" class="hud-stats" data-hud="stats" aria-label="Level timer and deaths">
+            <span id="hud-timer" class="hud-timer" data-hud="timer">0:00</span>
+            <span class="hud-separator" aria-hidden="true">·</span>
+            <span id="hud-deaths" class="hud-deaths" data-hud="deaths">Deaths 0</span>
+          </div>
           <div class="hud-status"><span class="hud-dot" aria-hidden="true"></span><span>Playing</span></div>
           <button
             type="button"
