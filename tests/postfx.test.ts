@@ -73,6 +73,15 @@ test('afterimage feedback stays positive for five frames then reaches zero', () 
   assert.ok(POSTFX_AFTERIMAGE_SECONDS < 1);
   assert.equal(decayAfterimage(Number.NaN, 1 / 60), 0);
   assert.equal(decayAfterimage(0.5, Number.NaN), 0.5);
+
+  // A 4 fps display may present only five frames in over a second; the
+  // acceptance window still sees a positive uniform, then the fade ends.
+  let slow = 1;
+  for (let frame = 0; frame < 5; frame += 1) {
+    slow = decayAfterimage(slow, 0.25);
+  }
+  assert.ok(slow > 0);
+  assert.equal(decayAfterimage(slow, 0.25), 0);
 });
 
 test('chromatic aberration and vignette are Night-only and toggle with Post FX', () => {

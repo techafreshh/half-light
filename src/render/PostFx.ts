@@ -20,6 +20,11 @@ export const POSTFX_LOW_FPS_SECONDS = 3;
 export const POSTFX_AFTERIMAGE_SECONDS = 0.9;
 /** The strongest feedback the afterimage pass is ever allowed to blend. */
 export const POSTFX_AFTERIMAGE_DAMP = 0.82;
+/**
+ * Cap one frame's fade so a very slow display still shows a positive
+ * afterimage five frames after the swap; at 60 fps the time ramp is smaller.
+ */
+export const POSTFX_AFTERIMAGE_MAX_STEP = 0.18;
 export const POSTFX_BLOOM_STRENGTH = 0.38;
 export const POSTFX_BLOOM_RADIUS = 0.28;
 /**
@@ -83,10 +88,11 @@ export function decayAfterimage(strength: number, deltaSeconds: number): number 
   if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
     return Math.min(1, strength);
   }
-  return Math.max(
-    0,
-    Math.min(1, strength) - deltaSeconds / POSTFX_AFTERIMAGE_SECONDS,
+  const step = Math.min(
+    POSTFX_AFTERIMAGE_MAX_STEP,
+    deltaSeconds / POSTFX_AFTERIMAGE_SECONDS,
   );
+  return Math.max(0, Math.min(1, strength) - step);
 }
 
 /** Feedback damping the afterimage pass receives for a given strength. */
