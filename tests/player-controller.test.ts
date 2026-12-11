@@ -489,6 +489,27 @@ test('Sim exposes getPlayerState/setPlayerState aliases', () => {
   assert.equal(sim.player.vy, 4);
 });
 
+test('the sim barrel exports the controller surface and tuning constants', async () => {
+  const barrel = await import('../src/sim/index.ts');
+  for (const name of [
+    'Sim',
+    'Player',
+    'stepPlayer',
+    'World',
+    'createFlatLevel',
+    'playerAabb',
+    'PLAYER_WIDTH',
+    'PLAYER_HEIGHT',
+  ] as const) {
+    assert.ok(name in barrel, `barrel must export ${name}`);
+  }
+  assert.equal(barrel.RUN_SPEED, 9);
+  assert.equal(barrel.COYOTE_TICKS, 6);
+  assert.equal(barrel.JUMP_BUFFER_TICKS, 7);
+  assert.equal(barrel.SWAP_COOLDOWN_TICKS, 5);
+  assert.ok(Math.abs(barrel.JUMP_APEX_TILES - 3.2) < 1e-9);
+});
+
 test('sim files never call Math.random', () => {
   for (const file of ['Sim.ts', 'Player.ts', 'World.ts']) {
     const source = readFileSync(

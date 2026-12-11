@@ -64,7 +64,7 @@ function looksLikeLevel(value: unknown): value is Partial<LevelDef> {
 function resolveConstructorArgs(
   levelOrOptions?: SimLevelInput | SimOptions,
   options: SimOptions = {},
-): { level: SimLevelInput; options: SimOptions; playerOverrides?: Partial<PlayerState> } {
+): { level: SimLevelInput; options: SimOptions } {
   if (levelOrOptions instanceof World) {
     return { level: levelOrOptions, options };
   }

@@ -162,18 +162,10 @@ function resolveStepWorld(
   let dt = SIM_TICK_SECONDS;
   let swapAccepted: boolean | undefined;
 
-  if (Array.isArray(worldOrOptions)) {
-    world = new World(worldOrOptions);
-    if (typeof modeOrDt === 'string') mode = modeOrDt;
-    else if (typeof modeOrDt === 'number') dt = modeOrDt;
-    else if (modeOrDt && typeof modeOrDt === 'object') {
-      mode = modeOrDt.mode ?? mode;
-      dt = modeOrDt.dt ?? dt;
-      swapAccepted = modeOrDt.swapAccepted;
-    }
-    if (typeof maybeDt === 'number') dt = maybeDt;
-  } else if (worldOrOptions instanceof World) {
-    world = worldOrOptions;
+  if (Array.isArray(worldOrOptions) || worldOrOptions instanceof World) {
+    world = Array.isArray(worldOrOptions)
+      ? new World(worldOrOptions)
+      : worldOrOptions;
     if (typeof modeOrDt === 'string') mode = modeOrDt;
     else if (typeof modeOrDt === 'number') dt = modeOrDt;
     else if (modeOrDt && typeof modeOrDt === 'object') {
