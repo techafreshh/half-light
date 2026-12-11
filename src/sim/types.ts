@@ -43,6 +43,13 @@ export interface EnemyState {
   x: number;
   y: number;
   direction: -1 | 1;
+  /**
+   * Fixed ticks travelled along the authored path. Positions are sampled from
+   * this integer rather than accumulated, so a Night retreat reproduces a Day
+   * position bit-for-bit. Older/hand-built states may omit it; the entity
+   * projects their x/y back onto the path instead.
+   */
+  pathTicks?: number;
 }
 
 export interface ProjectileState {

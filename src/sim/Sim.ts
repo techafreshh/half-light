@@ -9,6 +9,11 @@ import {
   createCrumbleStates,
   updateCrumbles,
 } from '../entities/Crumble.ts';
+import {
+  createEnemyStates,
+  updateEnemies,
+  findEnemyHit,
+} from '../entities/Enemy.ts';
 import { enterGoal } from '../entities/Goal.ts';
 import {
   advanceMover,
@@ -227,6 +232,9 @@ export class Sim {
     );
     state.world.movers = this.world.resetMovers();
     state.world.crumbles = createCrumbleStates(this.world.level);
+    // Tick 0 is the stalker's opening patrol position, recorded with the
+    // rest of the world so Night can rewind it back to the level start.
+    state.world.enemies = createEnemyStates(this.world.level);
     this.syncCrumbleSolids(state);
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
@@ -282,6 +290,14 @@ export class Sim {
       );
       if (def) advanceMover(mover, def, 1);
     }
+  }
+
+  /** Day advances every enemy one fixed tick before the player is resolved. */
+  private advanceEnemies(): void {
+    updateEnemies(this.state.world, this.world.level, {
+      mode: 'day',
+      ticks: 1,
+    });
   }
 
   /**
@@ -511,6 +527,9 @@ export class Sim {
       this.world.movers = this.state.world.movers;
     } else {
       this.advanceMovers();
+      // Enemies advance only in Day; in Night the ring frame above is the
+      // authority, so stepping the restored clone would double-process it.
+      this.advanceEnemies();
     }
     this.applyMoverCarry(carryBefore);
 
@@ -626,12 +645,8 @@ export class Sim {
     for (const hazard of levelHazards(this.world.level)) {
       if (overlaps(box, hazard)) return true;
     }
-    const enemyBox = { x: 0, y: 0, width: 0.9, height: 1 };
-    for (const enemy of this.state.world.enemies) {
-      enemyBox.x = enemy.x - enemyBox.width / 2;
-      enemyBox.y = enemy.y - enemyBox.height / 2;
-      if (overlaps(box, enemyBox)) return true;
-    }
+    const enemyBox = findEnemyHit(this.state.world.enemies, player);
+    if (enemyBox) return true;
     const bulletBox = { x: 0, y: 0, width: 0.28, height: 0.28 };
     for (const projectile of this.state.world.projectiles) {
       if (!projectile.active) continue;
