@@ -24,6 +24,11 @@ export const level02Momentum: LevelDef = {
   solids: [
     // Left starting shelf and the right landing shelf, with an open pit between
     // them: a missed platform falls out of the level and respawns the run.
+    // No solid may be added under the pit span. `fallOutY` in src/sim/Sim.ts
+    // puts the kill plane FALL_OUT_DEPTH (8) below the lowest solid, and a
+    // floor deeper than the held-jump apex (3.2 tiles, `JUMP_APEX_TILES`)
+    // under the shelf tops would both strand the player down there and drag
+    // the derived kill plane below that floor.
     { x: -10, y: -1, width: 9, height: 1, mode: 'both' },
     { x: 5, y: -1, width: 11, height: 1, mode: 'both' },
     // Stop a rightward run after the goal instead of carrying it off-level.

@@ -25,7 +25,13 @@ import {
   nextLevelId,
 } from '../src/levels/index.ts';
 import { isLevelDef, type LevelDef } from '../src/levels/types.ts';
-import { Sim } from '../src/sim/Sim.ts';
+import {
+  DEATH_FREEZE_TICKS,
+  FALL_OUT_DEPTH,
+  RESPAWN_BUDGET_TICKS,
+  Sim,
+  fallOutY,
+} from '../src/sim/Sim.ts';
 import {
   PLAYER_HEIGHT,
   PLAYER_WIDTH,
@@ -400,6 +406,136 @@ test('a missed Level 2 platform falls out instead of stranding the run', () => {
   }
   assert.equal(died, true, 'the open pit must kill rather than trap');
   assert.ok(sim.player.y < -1, 'the player fell below the shelf tops');
+});
+
+test('a missed Level 2 jump dies and respawns at the checkpoint', () => {
+  // The canonical momentum jump from the goal line, minus the swap: the arc
+  // falls short of the platform and must hand the run back at the checkpoint.
+  const sim = new Sim(level02Momentum);
+  let jumpHeldTicks = 0;
+  let jumped = false;
+  let deathTick = -1;
+  let groundedInPit = false;
+  for (let tick = 0; tick < 300 && deathTick < 0; tick += 1) {
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    const jumpPressed =
+      !jumped && sim.player.grounded && sim.player.x > -1.6;
+    if (jumpPressed) {
+      jumped = true;
+      jumpHeldTicks = 25;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed: false,
+    });
+    if (sim.player.grounded && sim.player.y < 0.4) groundedInPit = true;
+    if (events.includes('Died')) deathTick = sim.tickCount;
+  }
+  assert.equal(jumped, true, 'the tape jumps off the pit edge');
+  assert.notEqual(deathTick, -1, 'the missed platform falls out and dies');
+  assert.equal(sim.state.status, 'dead');
+  assert.equal(sim.state.persistent.deaths, 1);
+  assert.equal(groundedInPit, false, 'nothing inside the pit span is standable');
+
+  let respawnTick = -1;
+  for (let tick = 0; tick < RESPAWN_BUDGET_TICKS; tick += 1) {
+    sim.tick({});
+    if (sim.state.status === 'playing') {
+      respawnTick = sim.tickCount;
+      break;
+    }
+  }
+  assert.notEqual(respawnTick, -1, 'respawn must happen inside 500 ms');
+  assert.ok(respawnTick - deathTick <= RESPAWN_BUDGET_TICKS);
+  assert.ok(respawnTick - deathTick >= DEATH_FREEZE_TICKS);
+  assert.deepEqual(sim.respawnPosition, level02Momentum.spawn);
+  assert.deepEqual(
+    { x: sim.player.x, y: sim.player.y },
+    { x: level02Momentum.spawn.x, y: level02Momentum.spawn.y },
+  );
+  assert.equal(sim.player.grounded, true);
+  assert.equal(sim.mode, 'day');
+  assert.equal(sim.state.persistent.deaths, 1, 'death counter increments once');
+});
+
+test('a late Level 2 swap that falls below the platform still dies and respawns', () => {
+  // Sloppier than the canonical line: the swap lands 45 ticks after the jump,
+  // when the rewound platform no longer covers the fall, so the retry path is
+  // the same death and checkpoint respawn rather than a stranding.
+  const sim = new Sim(level02Momentum);
+  let jumpHeldTicks = 0;
+  let firstJumpTick = -1;
+  let swapped = false;
+  let deathTick = -1;
+  for (let tick = 0; tick < 300 && deathTick < 0; tick += 1) {
+    const player = sim.player;
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    let jumpPressed = false;
+    let swapPressed = false;
+    if (firstJumpTick < 0) {
+      if (player.grounded && player.x > -1.6) {
+        jumpPressed = true;
+        jumpHeldTicks = 25;
+        firstJumpTick = tick;
+      }
+    } else if (!swapped && tick - firstJumpTick >= 45) {
+      swapPressed = true;
+      swapped = true;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed,
+    });
+    if (events.includes('Died')) deathTick = sim.tickCount;
+  }
+  assert.equal(swapped, true, 'the tape swaps after the platform has slid away');
+  assert.notEqual(deathTick, -1, 'the late swap still falls out of the level');
+  assert.equal(sim.state.persistent.deaths, 1);
+
+  for (let tick = 0; tick < RESPAWN_BUDGET_TICKS; tick += 1) sim.tick({});
+  assert.equal(sim.state.status, 'playing');
+  assert.equal(sim.mode, 'day', 'respawn returns to the checkpoint mode');
+  assert.deepEqual(
+    { x: sim.player.x, y: sim.player.y },
+    { x: level02Momentum.spawn.x, y: level02Momentum.spawn.y },
+  );
+  assert.equal(sim.player.grounded, true);
+});
+
+test('the Level 2 pit span has no standable floor', () => {
+  for (const solid of level02Momentum.solids) {
+    assert.ok(
+      solid.y + solid.height >= 0,
+      `solid at x=${solid.x} tops out at ${solid.y + solid.height}, below the shelf tops`,
+    );
+  }
+  assert.equal(fallOutY(level02Momentum), -1 - FALL_OUT_DEPTH);
+  const sim = new Sim(level02Momentum);
+  // The lowest solid at y = -1 derives the kill plane at -9; a pit floor under
+  // the span would move both numbers down together and out of the player's
+  // retry path.
+  assert.equal(sim.killPlane, -9);
+
+  // The reported pit floor height is empty space in this geometry, so a body
+  // dropped there keeps falling to the kill plane and respawns.
+  sim.setPlayer({ x: 2, y: -5.5, vx: 0, vy: 0, grounded: false });
+  let deathTick = -1;
+  for (let tick = 0; tick < 120 && deathTick < 0; tick += 1) {
+    if (sim.tick({}).includes('Died')) deathTick = sim.tickCount;
+  }
+  assert.notEqual(deathTick, -1, 'no floor holds the player at y = -5.5');
+  assert.equal(sim.state.persistent.deaths, 1);
+
+  for (let tick = 0; tick < RESPAWN_BUDGET_TICKS; tick += 1) sim.tick({});
+  assert.equal(sim.state.status, 'playing');
+  assert.deepEqual(
+    { x: sim.player.x, y: sim.player.y },
+    { x: level02Momentum.spawn.x, y: level02Momentum.spawn.y },
+  );
 });
 
 test('the night-only ledge is solid in Night and intangible in Day', () => {
