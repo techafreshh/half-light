@@ -135,9 +135,10 @@ function resolveStepWorld(
   worldOrOptions?: WorldArg,
   modeOrDt?: GameMode | number | PlayerStepOptions,
   maybeDt?: number,
+  fallbackMode: GameMode = 'day',
 ): { world: World; mode: GameMode; dt: number; swapAccepted?: boolean } {
   let world: World | undefined;
-  let mode: GameMode = 'day';
+  let mode: GameMode = fallbackMode;
   let dt = SIM_TICK_SECONDS;
   let swapAccepted: boolean | undefined;
 
@@ -174,7 +175,7 @@ function resolveStepWorld(
     world =
       toWorld((worldOrOptions as PlayerStepOptions).world) ??
       toWorld(worldOrOptions);
-    mode = (worldOrOptions as PlayerStepOptions).mode ?? 'day';
+    mode = (worldOrOptions as PlayerStepOptions).mode ?? fallbackMode;
     dt = (worldOrOptions as PlayerStepOptions).dt ?? SIM_TICK_SECONDS;
     swapAccepted = (worldOrOptions as PlayerStepOptions).swapAccepted;
   }
@@ -372,16 +373,33 @@ export class Player {
     modeOrDt?: GameMode | number | PlayerStepOptions,
     maybeDt?: number,
   ): SimEvent[] {
-    const result = stepPlayer(
-      this.state,
-      input,
+    const frame = normalizeInput(input);
+    const resolved = resolveStepWorld(
       worldOrOptions ?? this.defaultWorld,
       modeOrDt,
       maybeDt,
+      this.mode,
     );
+    this.mode = resolved.mode;
+
+    // Mirror Sim: accept the swap before collision so this tick already uses
+    // the new layer's solids, and pass the decision so stepPlayer does not
+    // deduct the cooldown twice.
+    let swapped = false;
+    if (this.state.swapCooldownTicks > 0) this.state.swapCooldownTicks -= 1;
+    if (frame.swapPressed && this.state.swapCooldownTicks === 0) {
+      this.mode = this.mode === 'day' ? 'night' : 'day';
+      this.state.swapCooldownTicks = SWAP_COOLDOWN_TICKS;
+      swapped = true;
+    }
+
+    const result = stepPlayer(this.state, frame, resolved.world, {
+      mode: this.mode,
+      swapAccepted: swapped,
+      dt: resolved.dt,
+    });
     const events: SimEvent[] = [];
     if (result.swapped) {
-      this.mode = this.mode === 'day' ? 'night' : 'day';
       events.push(this.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
     if (result.jumped) events.push('Jumped');

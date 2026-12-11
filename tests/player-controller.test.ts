@@ -282,6 +282,38 @@ test('standalone Player preserves velocity on swap and honours cooldown', () => 
   assert.equal(player.mode, 'day');
 });
 
+test('standalone Player collides in the layer it swapped into, like Sim', () => {
+  const level = createFlatLevel({
+    width: 20,
+    spawn: { x: 0, y: PLAYER_HEIGHT / 2 },
+    mode: 'day',
+  });
+  const sim = new Sim(level);
+  const player = new Player(
+    { x: 0, y: PLAYER_HEIGHT / 2, grounded: true },
+    level,
+  );
+
+  assert.ok(sim.tick({ swapPressed: true }).includes('SwappedNight'));
+  assert.ok(player.tick({ swapPressed: true }).includes('SwappedNight'));
+  assert.equal(player.mode, 'night');
+
+  for (let tick = 0; tick < 10; tick += 1) {
+    sim.tick({});
+    player.tick({});
+  }
+  assert.equal(
+    player.grounded,
+    false,
+    'day-only floor must not hold a night player',
+  );
+  assert.equal(player.grounded, sim.player.grounded);
+  assert.equal(player.x, sim.player.x);
+  assert.equal(player.y, sim.player.y);
+  assert.equal(player.vx, sim.player.vx);
+  assert.equal(player.vy, sim.player.vy);
+});
+
 test('standalone Player matches Sim for run distance and coyote jump', () => {
   const flat = new World(createFlatLevel());
   const runner = new Player({ x: 0, y: PLAYER_HEIGHT / 2, grounded: true });
