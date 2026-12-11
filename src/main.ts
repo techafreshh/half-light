@@ -368,6 +368,7 @@ function boot(): void {
       });
     }
     app?.setAttribute('data-tick', String(tickCount));
+    app?.setAttribute('data-input-frame', JSON.stringify(sample.frame));
     app?.setAttribute('data-move', String(sample.frame.move));
     app?.setAttribute('data-jump-pressed', String(sample.frame.jumpPressed));
     app?.setAttribute('data-jump-held', String(sample.frame.jumpHeld));

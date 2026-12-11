@@ -58,10 +58,12 @@ export interface KeyboardTarget {
   addEventListener(
     type: 'keydown' | 'keyup' | 'blur',
     listener: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
   ): void;
   removeEventListener(
     type: 'keydown' | 'keyup' | 'blur',
     listener: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
   ): void;
 }
 
@@ -107,8 +109,10 @@ export class Keyboard {
     if (!action) return;
     keyboardEvent.preventDefault?.();
 
-    // Ignore OS key repeat: holding a key is held state, not a new press.
-    if (!this.isActionDown(action)) {
+    // The repeat flag, not held state, separates holding a key from
+    // pressing it again: a fresh dispatch after a missed keyup is still
+    // a press, while OS auto-repeat of a held key never re-fires edges.
+    if (!keyboardEvent.repeat) {
       this.pressed.add(action);
       if (action === 'left' || action === 'right') {
         this.moveTap = action === 'left' ? -1 : 1;
@@ -146,16 +150,19 @@ export class Keyboard {
     this.detach();
     if (!target) return this;
     this.target = target;
-    target.addEventListener('keydown', this.handleKeyDown);
-    target.addEventListener('keyup', this.handleKeyUp);
+    // Capture phase: key events dispatched straight on document or an
+    // element without bubbling still pass through the window capture
+    // phase, so synthetic and trusted presses alike are sampled once.
+    target.addEventListener('keydown', this.handleKeyDown, true);
+    target.addEventListener('keyup', this.handleKeyUp, true);
     target.addEventListener('blur', this.handleBlur);
     return this;
   }
 
   detach(): this {
     if (!this.target) return this;
-    this.target.removeEventListener('keydown', this.handleKeyDown);
-    this.target.removeEventListener('keyup', this.handleKeyUp);
+    this.target.removeEventListener('keydown', this.handleKeyDown, true);
+    this.target.removeEventListener('keyup', this.handleKeyUp, true);
     this.target.removeEventListener('blur', this.handleBlur);
     this.target = null;
     return this;
@@ -177,11 +184,9 @@ export class Keyboard {
       resolveKeyboardAction(keyOrAction) ??
       (isKeyboardAction(keyOrAction) ? keyOrAction : null);
     if (!action) return this;
-    if (!this.isActionDown(action)) {
-      this.pressed.add(action);
-      if (action === 'left' || action === 'right') {
-        this.moveTap = action === 'left' ? -1 : 1;
-      }
+    this.pressed.add(action);
+    if (action === 'left' || action === 'right') {
+      this.moveTap = action === 'left' ? -1 : 1;
     }
     this.downKeys.add(keyOrAction);
     return this;

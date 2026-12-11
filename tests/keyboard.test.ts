@@ -12,11 +12,17 @@ import { createInputFrame } from '../src/input/InputFrame.ts';
 
 class FakeTarget implements KeyboardTarget {
   readonly listeners = new Map<string, Set<(event: Event) => void>>();
+  readonly registrations: Array<{ type: string; capture: boolean }> = [];
 
   addEventListener(
     type: 'keydown' | 'keyup' | 'blur',
     listener: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
   ): void {
+    const capture =
+      options === true ||
+      (typeof options === 'object' && options !== null && options.capture === true);
+    this.registrations.push({ type, capture });
     const listeners = this.listeners.get(type) ?? new Set();
     listeners.add(listener);
     this.listeners.set(type, listeners);
@@ -25,7 +31,9 @@ class FakeTarget implements KeyboardTarget {
   removeEventListener(
     type: 'keydown' | 'keyup' | 'blur',
     listener: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
   ): void {
+    void options;
     this.listeners.get(type)?.delete(listener);
   }
 
@@ -168,7 +176,7 @@ test('keyboard events are sampled, repeats do not re-fire, blur clears held', ()
   });
 
   target.emit('keydown', event('ArrowRight', 'ArrowRight'));
-  target.emit('keydown', event('ShiftLeft', 'Shift', true));
+  target.emit('keydown', event('ShiftLeft', 'Shift'));
   let frame = keyboard.sample();
   assert.equal(frame.move, 1);
   assert.equal(frame.swapPressed, true);
@@ -197,6 +205,46 @@ test('pause and restart edges stay latched until consumed', () => {
   assert.equal(sample.restartPressed, true);
   assert.equal(sample.pausePressed, false);
   assert.equal(keyboard.sampleAll().restartPressed, false);
+});
+
+test('key listeners are registered in the capture phase', () => {
+  // Capture at the window is what lets a key event dispatched directly on
+  // document or an element (with or without bubbling) reach the sampler.
+  const target = new FakeTarget();
+  const keyboard = createKeyboard(target);
+  assert.deepEqual(
+    target.registrations.filter((entry) => entry.type === 'keydown'),
+    [{ type: 'keydown', capture: true }],
+  );
+  assert.deepEqual(
+    target.registrations.filter((entry) => entry.type === 'keyup'),
+    [{ type: 'keyup', capture: true }],
+  );
+  keyboard.detach();
+});
+
+test('a fresh keydown re-fires even when no keyup arrived, repeats do not', () => {
+  const target = new FakeTarget();
+  const keyboard = new Keyboard(target);
+  const escape = (repeat = false) => ({ code: 'Escape', key: 'Escape', repeat });
+
+  target.emit('keydown', escape());
+  assert.equal(keyboard.takePausePressed(), true);
+  // Auto-repeat of the still-held key is not a new press.
+  target.emit('keydown', escape(true));
+  assert.equal(keyboard.takePausePressed(), false);
+  // A fresh dispatch (e.g. a synthetic keydown with no preceding keyup)
+  // counts as a new press instead of being swallowed as held state.
+  target.emit('keydown', escape());
+  assert.equal(keyboard.takePausePressed(), true);
+
+  // The injection helper follows the same press-is-an-edge rule.
+  keyboard.press('Shift');
+  assert.equal(keyboard.sample().swapPressed, true);
+  keyboard.press('Shift');
+  assert.equal(keyboard.sample().swapPressed, true);
+  keyboard.release('Shift');
+  assert.equal(keyboard.sample().swapPressed, false);
 });
 
 test('detaching a target stops sampling real events', () => {
