@@ -57,6 +57,18 @@ test('holding move for 60 ticks covers between 8.5 and 9.5 tiles', () => {
   assert.equal(AIR_CONTROL, 0.7);
 });
 
+test('the default Sim is a grounded flat 60 Hz proving ground', () => {
+  const sim = new Sim();
+  assert.equal(sim.player.grounded, true);
+  const startX = sim.player.x;
+  for (let tick = 0; tick < 60; tick += 1) sim.tick({ move: 1 });
+  const displacement = sim.player.x - startX;
+  assert.ok(
+    displacement >= 8.5 && displacement <= 9.5,
+    `default sim displacement ${displacement} outside [8.5, 9.5]`,
+  );
+});
+
 test('a player placed sunk into the floor still runs from its placement', () => {
   const sim = new Sim(createFlatLevel());
   // Bottom-left style placement: centre y = 0 is inside the floor (top y = 0).
@@ -362,6 +374,28 @@ test('stepPlayer tolerates hand-built states missing tick counters', () => {
   assert.equal(state.vx, 3);
   assert.equal(state.vy, 4);
   assert.equal(state.swapCooldownTicks, SWAP_COOLDOWN_TICKS);
+});
+
+test('direct stepPlayer preserves swap velocity and locks out 4 ticks', () => {
+  const state: PlayerState = {
+    x: 0,
+    y: 5,
+    vx: 3,
+    vy: 4,
+    grounded: false,
+    facing: 1,
+    coyoteTicks: 0,
+    jumpBufferTicks: 0,
+    swapCooldownTicks: 0,
+  };
+  assert.equal(stepPlayer(state, { swapPressed: true }).swapped, true);
+  assert.equal(state.vx, 3);
+  assert.equal(state.vy, 4);
+  for (let tick = 0; tick < 4; tick += 1) {
+    assert.equal(stepPlayer(state, { swapPressed: true }).swapped, false);
+  }
+  assert.equal(stepPlayer(state, { swapPressed: true }).swapped, true);
+  assert.equal(SWAP_COOLDOWN_TICKS, 5);
 });
 
 test('normalizeInput accepts moveX/left/right/jump/swap aliases', () => {
