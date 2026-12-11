@@ -1,0 +1,77 @@
+import type { LevelDef } from './types.ts';
+import { level01Swap } from './level-01-swap.ts';
+
+export { level01Swap, level1Swap, LEVEL_01_SWAP } from './level-01-swap.ts';
+
+export interface LevelEntry {
+  /** 1-based level number; the grid and save progress use the same ordinal. */
+  readonly level: number;
+  readonly id: string;
+  readonly name: string;
+  /** Authored level data, or null while the level is still a shell slot. */
+  readonly def: LevelDef | null;
+}
+
+export type LevelRef = number | string;
+
+/**
+ * Ordered 1-10 registry. Ids and names match the shipped level grid, and only
+ * authored levels carry a def; unlocking is linear in the same order.
+ */
+export const LEVEL_REGISTRY: readonly LevelEntry[] = [
+  { level: 1, id: 'level-01-swap', name: 'Swap', def: level01Swap },
+  { level: 2, id: 'level-02-momentum', name: 'Momentum', def: null },
+  { level: 3, id: 'level-03-the-elevator', name: 'The elevator', def: null },
+  { level: 4, id: 'level-04-the-stalker', name: 'The stalker', def: null },
+  { level: 5, id: 'level-05-the-bridge', name: 'The bridge', def: null },
+  { level: 6, id: 'level-06-the-cannon', name: 'The cannon', def: null },
+  { level: 7, id: 'level-07-the-window', name: 'The window', def: null },
+  { level: 8, id: 'level-08-the-chain', name: 'The chain', def: null },
+  { level: 9, id: 'level-09-the-knot', name: 'The knot', def: null },
+  { level: 10, id: 'level-10-the-finale', name: 'The finale', def: null },
+];
+
+export const LEVELS = LEVEL_REGISTRY;
+export const LEVEL_COUNT = LEVEL_REGISTRY.length;
+export const LEVEL_DEFS: readonly (LevelDef | null)[] = LEVEL_REGISTRY.map(
+  (entry) => entry.def,
+);
+
+/** Resolve a 1-based level number or a level id to its registry ordinal. */
+export function levelNumber(ref: LevelRef): number | null {
+  if (typeof ref === 'number') {
+    if (!Number.isInteger(ref) || ref < 1 || ref > LEVEL_COUNT) return null;
+    return ref;
+  }
+  const entry = LEVEL_REGISTRY.find((candidate) => candidate.id === ref);
+  return entry ? entry.level : null;
+}
+
+export function getLevelEntry(ref: LevelRef): LevelEntry | null {
+  const number = levelNumber(ref);
+  return number === null ? null : LEVEL_REGISTRY[number - 1] ?? null;
+}
+
+/** Authored data for a level, or null while it is still a shell placeholder. */
+export function getLevelDef(ref: LevelRef): LevelDef | null {
+  return getLevelEntry(ref)?.def ?? null;
+}
+
+/** Linear locks: level N is open once progress has unlocked through N. */
+export function isLevelUnlocked(ref: LevelRef, unlockedTo: number): boolean {
+  const number = levelNumber(ref);
+  if (number === null) return false;
+  const unlocked = Number.isFinite(unlockedTo) ? Math.floor(unlockedTo) : 1;
+  return number <= Math.max(1, unlocked);
+}
+
+/** The next level id in order, or null after the finale. */
+export function nextLevelId(ref: LevelRef): string | null {
+  const number = levelNumber(ref);
+  if (number === null || number >= LEVEL_COUNT) return null;
+  return LEVEL_REGISTRY[number].id;
+}
+
+export const getLevel = getLevelEntry;
+export const isUnlocked = isLevelUnlocked;
+export const nextLevel = nextLevelId;

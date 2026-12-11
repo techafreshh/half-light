@@ -1,7 +1,13 @@
+import { enterGoal } from '../entities/Goal.ts';
 import type { InputFrame } from '../input/InputFrame.ts';
 import type { LevelDef, SolidDef, Vec2 } from '../levels/types.ts';
 import type { SimEvent } from './events.ts';
 import { acceptSwap, normalizeInput, stepPlayer } from './Player.ts';
+import {
+  ASSIST_REWIND_CAPACITY,
+  REWIND_CAPACITY,
+  RewindBuffer,
+} from './RewindBuffer.ts';
 import { World, type LevelInput } from './World.ts';
 import type { GameMode, PlayerState, SimState } from './types.ts';
 import {
@@ -91,6 +97,8 @@ function resolveConstructorArgs(
  */
 export class Sim {
   readonly assist: boolean;
+  /** History the Night layer reads back through; Day records into it. */
+  readonly rewindBuffer: RewindBuffer;
   world: World;
   state: SimState;
 
@@ -102,6 +110,10 @@ export class Sim {
   ) {
     const resolved = resolveConstructorArgs(levelOrOptions, options);
     this.assist = Boolean(resolved.options.assist);
+    // Built before the first state so buildState can seed tick 0.
+    this.rewindBuffer = new RewindBuffer(
+      this.assist ? ASSIST_REWIND_CAPACITY : REWIND_CAPACITY,
+    );
     this.playerOverrides = {
       ...pickPlayerFields(resolved.options),
       ...(resolved.options.player ?? {}),
@@ -124,7 +136,14 @@ export class Sim {
       persistent: createInitialPersistentState({ player }),
     });
     this.world.settlePlayer(state.persistent.player, state.mode);
+    this.rewindBuffer.clear();
+    this.rewindBuffer.record(state.world, 0);
     return state;
+  }
+
+  /** Alias for call sites that speak of "the buffer" rather than the field. */
+  get buffer(): RewindBuffer {
+    return this.rewindBuffer;
   }
 
   get player(): PlayerState {
@@ -213,6 +232,12 @@ export class Sim {
       events.push(decision.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
 
+    // Night restores the world from the ring while the player keeps moving
+    // forward; the player and persistent progress are never rewound.
+    if (this.state.mode === 'night' && this.rewindBuffer.size > 0) {
+      this.state.world = this.rewindBuffer.stepBack();
+    }
+
     // stepPlayer restores the pre-tick velocity on an accepted swap (unless a
     // jump fires), so the swap tick is exactly velocity-neutral.
     const result = stepPlayer(player, frame, this.world, {
@@ -226,6 +251,20 @@ export class Sim {
 
     this.state.tick += 1;
     this.state.persistent.timerTicks += 1;
+
+    if (enterGoal(this.state, this.world.level)) {
+      events.push('DoorOpened', 'GoalReached');
+    }
+
+    if (this.state.mode === 'day') {
+      // The buffer's own clock is the write head, not the sim tick: after a
+      // Night excursion, Day resumes from the read cursor and truncates the
+      // abandoned future instead of jumping the ring forward.
+      this.rewindBuffer.record(
+        this.state.world,
+        this.rewindBuffer.cursorTick + 1,
+      );
+    }
     return events;
   }
 
