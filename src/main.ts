@@ -212,6 +212,14 @@ function syncModePresentation(mode: GameMode): void {
   document.body.dataset.mode = mode;
   document.body.dataset.background = palette.background;
   document.body.style.background = palette.background;
+  // The app container sits between the root and the canvas; keep it painted so
+  // a booting or resizing canvas never reveals a stale colour behind itself.
+  const app = document.querySelector<HTMLElement>('#app');
+  if (app) {
+    app.dataset.mode = mode;
+    app.dataset.background = palette.background;
+    app.style.background = palette.background;
+  }
   document
     .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
     ?.setAttribute('content', palette.background);
