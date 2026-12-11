@@ -442,7 +442,7 @@ function startPreview(canvas: HTMLCanvasElement): void {
       event.code === 'KeyX'
     ) {
       event.preventDefault();
-      setMode(state.mode === 'day' ? 'night' : 'day');
+      if (!event.repeat) setMode(state.mode === 'day' ? 'night' : 'day');
       return;
     }
     if (
@@ -483,6 +483,7 @@ function startFallback(canvas: HTMLCanvasElement): void {
       event.code === 'KeyX'
     ) {
       event.preventDefault();
+      if (event.repeat) return;
       state.mode = state.mode === 'day' ? 'night' : 'day';
       syncModePresentation(state.mode);
       redraw();
