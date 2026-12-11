@@ -26,8 +26,12 @@ export const KEY_BINDINGS = {
   restart: ['KeyR', 'r', 'R'],
 } as const satisfies Record<KeyboardAction, readonly string[]>;
 
+const KEYBOARD_ACTION_SET = new Set<string>(Object.keys(KEY_BINDINGS));
+
 const KEY_TO_ACTION: Readonly<Record<string, KeyboardAction>> = (() => {
-  const map: Record<string, KeyboardAction> = {};
+  // A null prototype keeps Object.prototype names (toString, constructor, ...)
+  // from resolving as if they were mapped keys.
+  const map: Record<string, KeyboardAction> = Object.create(null);
   for (const action of Object.keys(KEY_BINDINGS) as KeyboardAction[]) {
     for (const key of KEY_BINDINGS[action]) {
       map[key] = action;
@@ -268,7 +272,7 @@ export class Keyboard {
 }
 
 export function isKeyboardAction(value: string): value is KeyboardAction {
-  return value in KEY_BINDINGS || resolveKeyboardAction(value) !== null;
+  return KEYBOARD_ACTION_SET.has(value) || resolveKeyboardAction(value) !== null;
 }
 
 export function createKeyboard(target?: KeyboardTarget | null): Keyboard {

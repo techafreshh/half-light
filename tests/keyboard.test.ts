@@ -4,6 +4,7 @@ import Keyboard, {
   KEY_BINDINGS,
   KeyboardSampler,
   createKeyboard,
+  isKeyboardAction,
   resolveKeyboardAction,
   type KeyboardTarget,
 } from '../src/input/Keyboard.ts';
@@ -53,6 +54,10 @@ test('every documented key maps to its game action', () => {
   assert.equal(resolveKeyboardAction('Escape'), 'pause');
   assert.equal(resolveKeyboardAction('KeyR'), 'restart');
   assert.equal(resolveKeyboardAction('KeyQ'), null);
+  assert.equal(resolveKeyboardAction('toString'), null);
+  assert.equal(resolveKeyboardAction('constructor'), null);
+  assert.equal(isKeyboardAction('toString'), false);
+  assert.equal(isKeyboardAction('left'), true);
   assert.deepEqual(KEY_BINDINGS.left, ['ArrowLeft', 'KeyA', 'a', 'A']);
 });
 
@@ -89,6 +94,17 @@ test('Shift and X set swapPressed for exactly one tick', () => {
   assert.equal(second.swapPressed, false);
 
   keyboard.press('KeyX');
+  assert.equal(keyboard.sample().swapPressed, true);
+  assert.equal(keyboard.sample().swapPressed, false);
+});
+
+test('action names are accepted by the injection helpers', () => {
+  const keyboard = createKeyboard(null);
+  keyboard.press('right');
+  assert.equal(keyboard.sample().move, 1);
+  keyboard.release('right');
+
+  keyboard.press('swap');
   assert.equal(keyboard.sample().swapPressed, true);
   assert.equal(keyboard.sample().swapPressed, false);
 });
