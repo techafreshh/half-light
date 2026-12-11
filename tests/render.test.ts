@@ -23,6 +23,8 @@ import {
   worldToNdc,
 } from '../src/render/framing.ts';
 import { wispScaleFor, wispStretchFor } from '../src/render/Wisp.ts';
+import { inputActionsForKey } from '../src/game/Input.ts';
+import { trailSegmentQuad } from '../src/render/Shapes.ts';
 
 test('Day and Night backgrounds are the canonical sampled hexes', () => {
   assert.equal(DAY_PALETTE.background, '#FAF3E3');
@@ -90,6 +92,38 @@ test('camera bounds clamp zero-sized boot measurements', () => {
   assert.equal(framing.aspect, 1);
   assert.equal(framing.halfWidth, 5);
   assert.equal(framing.halfHeight, 5);
+});
+
+test('input actions resolve from code-only and key-only events', () => {
+  // Physical keyboards set both fields; synthetic/CDP events may set one.
+  assert.deepEqual(inputActionsForKey('ShiftLeft', 'Shift'), ['swap']);
+  assert.deepEqual(inputActionsForKey('', 'Shift'), ['swap']);
+  assert.deepEqual(inputActionsForKey('KeyX', ''), ['swap']);
+  assert.deepEqual(inputActionsForKey('', 'x'), ['swap']);
+  assert.deepEqual(inputActionsForKey('ArrowRight', ''), ['right']);
+  assert.deepEqual(inputActionsForKey('', 'ArrowRight'), ['right']);
+  assert.deepEqual(inputActionsForKey('', 'd'), ['right']);
+  assert.deepEqual(inputActionsForKey('KeyA', 'a'), ['left']);
+  assert.deepEqual(inputActionsForKey('', ' '), ['jump']);
+  assert.deepEqual(inputActionsForKey('Space', ' '), ['jump']);
+  assert.deepEqual(inputActionsForKey('Enter', 'Enter'), []);
+});
+
+test('trail ribbon quad widens a segment to both sides in tile units', () => {
+  const quad = trailSegmentQuad(0, 0, 2, 0, 0.05);
+  assert.ok(quad);
+  assert.equal(quad.length, 12);
+  const xs = quad.filter((_, i) => i % 2 === 0);
+  const ys = quad.filter((_, i) => i % 2 === 1);
+  assert.ok(Math.min(...xs) >= 0 && Math.max(...xs) <= 2);
+  assert.ok(Math.abs(Math.max(...ys) - 0.05) < 1e-9);
+  assert.ok(Math.abs(Math.min(...ys) + 0.05) < 1e-9);
+
+  const vertical = trailSegmentQuad(1, 1, 1, 3, 0.05);
+  assert.ok(vertical);
+  assert.ok(Math.abs(Math.max(...vertical.filter((_, i) => i % 2 === 0)) - 1.05) < 1e-9);
+
+  assert.equal(trailSegmentQuad(1, 1, 1, 1, 0.05), null);
 });
 
 test('wisp pose stretches upward and squashes on landing', () => {

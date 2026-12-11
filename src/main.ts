@@ -1,3 +1,4 @@
+import { inputActionsForKey, type InputAction } from './game/Input';
 import { startLoop } from './game/Loop';
 import type { LevelDef } from './levels/types';
 import {
@@ -86,7 +87,7 @@ const PREVIEW_JUMP_SPEED = 9;
 const PREVIEW_GRAVITY = 26;
 
 interface PreviewInput {
-  readonly keys: Set<string>;
+  readonly keys: Set<InputAction>;
 }
 
 function createPreviewState(level: LevelDef, mode: GameMode): SimState {
@@ -141,12 +142,9 @@ function stepPreview(
   state.tick += 1;
   state.persistent.timerTicks = state.tick;
   const player = state.persistent.player;
-  const left = input.keys.has('ArrowLeft') || input.keys.has('KeyA');
-  const right = input.keys.has('ArrowRight') || input.keys.has('KeyD');
-  const jump =
-    input.keys.has('Space') ||
-    input.keys.has('ArrowUp') ||
-    input.keys.has('KeyW');
+  const left = input.keys.has('left');
+  const right = input.keys.has('right');
+  const jump = input.keys.has('jump');
   const move = Number(right) - Number(left);
   player.vx = move * PREVIEW_RUN_SPEED;
   player.facing = move < 0 ? -1 : 1;
@@ -278,6 +276,10 @@ interface DebugWindow extends Window {
   __scene?: Renderer['scene'];
   __camera?: Renderer['camera'];
   __trailColor?: typeof trailColor;
+  trailColor?: typeof trailColor;
+  trailColorRgb?: typeof trailColorRgb;
+  trailColorForAgeTicks?: typeof trailColorForAgeTicks;
+  getPalette?: typeof getPalette;
   renderer?: Renderer;
   scene?: Renderer['scene'];
   camera?: Renderer['camera'];
@@ -368,6 +370,10 @@ function publishDebug(api: HalfLightDebugApi): void {
   debugWindow.__scene = api.scene;
   debugWindow.__camera = api.camera;
   debugWindow.__trailColor = trailColor;
+  debugWindow.trailColor = trailColor;
+  debugWindow.trailColorRgb = trailColorRgb;
+  debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
+  debugWindow.getPalette = getPalette;
   debugWindow.renderer = api.renderer;
   debugWindow.scene = api.scene;
   debugWindow.camera = api.camera;
@@ -418,7 +424,7 @@ function drawFallback(
 
 function startPreview(canvas: HTMLCanvasElement): void {
   const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
-  const input: PreviewInput = { keys: new Set<string>() };
+  const input: PreviewInput = { keys: new Set<InputAction>() };
   const renderer = new Renderer(canvas, {
     level: PREVIEW_LEVEL,
     viewHeightTiles: 10,
@@ -436,27 +442,19 @@ function startPreview(canvas: HTMLCanvasElement): void {
   publishDebug(createDebugApi(renderer, state, setMode));
 
   window.addEventListener('keydown', (event) => {
-    if (
-      event.code === 'ShiftLeft' ||
-      event.code === 'ShiftRight' ||
-      event.code === 'KeyX'
-    ) {
+    const actions = inputActionsForKey(event.code, event.key);
+    if (actions.includes('swap')) {
       event.preventDefault();
       if (!event.repeat) setMode(state.mode === 'day' ? 'night' : 'day');
       return;
     }
-    if (
-      event.code === 'ArrowLeft' ||
-      event.code === 'ArrowRight' ||
-      event.code === 'ArrowUp' ||
-      event.code === 'Space'
-    ) {
-      event.preventDefault();
-    }
-    input.keys.add(event.code);
+    if (actions.length > 0) event.preventDefault();
+    for (const action of actions) input.keys.add(action);
   });
   window.addEventListener('keyup', (event) => {
-    input.keys.delete(event.code);
+    for (const action of inputActionsForKey(event.code, event.key)) {
+      input.keys.delete(action);
+    }
   });
   window.addEventListener('blur', () => input.keys.clear());
 
@@ -477,11 +475,7 @@ function startFallback(canvas: HTMLCanvasElement): void {
   const redraw = (): void => drawFallback(canvas, state.mode, state);
   window.addEventListener('resize', redraw);
   window.addEventListener('keydown', (event) => {
-    if (
-      event.code === 'ShiftLeft' ||
-      event.code === 'ShiftRight' ||
-      event.code === 'KeyX'
-    ) {
+    if (inputActionsForKey(event.code, event.key).includes('swap')) {
       event.preventDefault();
       if (event.repeat) return;
       state.mode = state.mode === 'day' ? 'night' : 'day';
@@ -492,6 +486,10 @@ function startFallback(canvas: HTMLCanvasElement): void {
 
   const debugWindow = window as DebugWindow;
   debugWindow.__trailColor = trailColor;
+  debugWindow.trailColor = trailColor;
+  debugWindow.trailColorRgb = trailColorRgb;
+  debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
+  debugWindow.getPalette = getPalette;
   debugWindow.__halfLight = {
     version: 'render-preview-fallback',
     renderer: null as unknown as Renderer,
