@@ -187,6 +187,8 @@ export class Renderer {
       canvas.clientHeight || 1,
       this.pixelRatio,
     );
+    canvas.dataset.mode = this.mode;
+    canvas.dataset.background = this.palette.background;
     if (options.level) this.setLevel(options.level);
   }
 
