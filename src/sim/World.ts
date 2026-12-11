@@ -1,5 +1,6 @@
 import type { LevelDef, LevelMode, SolidDef, Vec2 } from '../levels/types.ts';
-import type { GameMode, PlayerState } from './types.ts';
+import { createMoverStates, moverRect } from '../entities/Mover.ts';
+import type { GameMode, MoverState, PlayerState } from './types.ts';
 
 /**
  * Player collision box in tile units. The sim's `PlayerState.x/y` is the centre
@@ -162,11 +163,14 @@ export function overlaps(a: Aabb, b: Aabb): boolean {
 }
 
 /**
- * Static geometry plus axis-separated AABB movement. Movers and other dynamic
- * solids plug in later by contributing rects to `activeSolids`.
+ * Static geometry plus axis-separated AABB movement. Rewindable movers plug
+ * their current rects into `activeSolids` each tick, so collision follows the
+ * restored Night position instead of the definition's starting rect.
  */
 export class World {
   readonly level: LevelDef;
+  /** Runtime mover positions; Sim keeps this in step with `state.world.movers`. */
+  movers: MoverState[];
 
   constructor(level?: LevelInput) {
     if (level instanceof World) {
@@ -178,19 +182,35 @@ export class World {
     } else {
       this.level = createFlatLevel();
     }
+    this.movers = createMoverStates(this.level.movers);
   }
 
   get solids(): SolidDef[] {
     return this.level.solids;
   }
 
-  isActive(solid: SolidDef, mode: GameMode): boolean {
+  isActive(solid: Pick<SolidDef, 'mode'>, mode: GameMode): boolean {
     const solidMode = solid.mode ?? 'both';
     return solidMode === 'both' || solidMode === mode;
   }
 
+  /** Reset movers to level-start phase; used when a level or run restarts. */
+  resetMovers(): MoverState[] {
+    this.movers = createMoverStates(this.level.movers);
+    return this.movers;
+  }
+
   activeSolids(mode: GameMode = 'day'): SolidDef[] {
-    return this.level.solids.filter((solid) => this.isActive(solid, mode));
+    const solids = this.level.solids.filter((solid) =>
+      this.isActive(solid, mode),
+    );
+    for (const def of this.level.movers) {
+      if (!this.isActive(def, mode)) continue;
+      const state = this.movers.find((mover) => mover.id === def.id);
+      if (!state) continue;
+      solids.push({ ...moverRect(def, state), mode: def.mode ?? 'both' });
+    }
+    return solids;
   }
 
   getSolids(mode: GameMode = 'day'): SolidDef[] {

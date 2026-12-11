@@ -1,8 +1,14 @@
 import type { LevelDef } from './types.ts';
 import { level01Swap } from './level-01-swap.ts';
+import { level02Momentum } from './level-02-momentum.ts';
 import { level06Cannon } from './level-06-cannon.ts';
 
 export { level01Swap, level1Swap, LEVEL_01_SWAP } from './level-01-swap.ts';
+export {
+  level02Momentum,
+  level2Momentum,
+  LEVEL_02_MOMENTUM,
+} from './level-02-momentum.ts';
 export {
   level06Cannon,
   level6Cannon,
@@ -27,7 +33,7 @@ export type LevelRef = number | string;
  */
 export const LEVEL_REGISTRY: readonly LevelEntry[] = [
   { level: 1, id: 'level-01-swap', name: 'Swap', def: level01Swap },
-  { level: 2, id: 'level-02-momentum', name: 'Momentum', def: null },
+  { level: 2, id: 'level-02-momentum', name: 'Momentum', def: level02Momentum },
   { level: 3, id: 'level-03-the-elevator', name: 'The elevator', def: null },
   { level: 4, id: 'level-04-the-stalker', name: 'The stalker', def: null },
   { level: 5, id: 'level-05-the-bridge', name: 'The bridge', def: null },

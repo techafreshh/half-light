@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { goalDoorId, isDoorOpen, openDoor } from '../src/entities/Door.ts';
 import { GOAL_HEIGHT, GOAL_WIDTH, goalRect } from '../src/entities/Goal.ts';
+import { moverRect } from '../src/entities/Mover.ts';
 import {
   LEVEL_01_SWAP,
+  LEVEL_02_MOMENTUM,
   LEVEL_06_CANNON,
   LEVEL_COUNT,
   LEVEL_DEFS,
@@ -16,13 +18,20 @@ import {
   isLevelUnlocked,
   level1Swap,
   level01Swap,
+  level2Momentum,
+  level02Momentum,
   level06Cannon,
   level6Cannon,
   nextLevelId,
 } from '../src/levels/index.ts';
 import { isLevelDef, type LevelDef } from '../src/levels/types.ts';
 import { Sim } from '../src/sim/Sim.ts';
-import { PLAYER_WIDTH, World } from '../src/sim/World.ts';
+import {
+  PLAYER_HEIGHT,
+  PLAYER_WIDTH,
+  World,
+  playerAabb,
+} from '../src/sim/World.ts';
 import type { InputFrame } from '../src/input/InputFrame.ts';
 
 /** The Day wall's clearance: its left face minus half the player hitbox. */
@@ -64,6 +73,61 @@ function recordGoalTape(level: LevelDef, swapEnabled = true): {
   return { tape, reached: false };
 }
 
+interface MomentumTape {
+  tape: InputFrame[];
+  reached: boolean;
+}
+
+/**
+ * Scripted Level 2 line: run off the leading edge, jump, spend the apex on a
+ * Night swap, land on the rewound platform, then jump right to the goal shelf.
+ */
+function recordMomentumTape(level: LevelDef): MomentumTape {
+  const driver = new Sim(level);
+  const tape: InputFrame[] = [];
+  let jumpHeldTicks = 0;
+  let firstJumpTick = -1;
+  let swapped = false;
+  let landedAfterSwap = false;
+  let secondJump = false;
+
+  for (let tick = 0; tick < 1200; tick += 1) {
+    const player = driver.player;
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    let jumpPressed = false;
+    let swapPressed = false;
+
+    if (firstJumpTick < 0) {
+      if (player.grounded && player.x > -1.6) {
+        jumpPressed = true;
+        jumpHeldTicks = 25;
+        firstJumpTick = tick;
+      }
+    } else if (!swapped) {
+      if (tick - firstJumpTick >= 16) {
+        swapPressed = true;
+        swapped = true;
+      }
+    } else if (landedAfterSwap && !secondJump && player.grounded) {
+      jumpPressed = true;
+      jumpHeldTicks = 25;
+      secondJump = true;
+    }
+
+    const frame: InputFrame = {
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0,
+      swapPressed,
+    };
+    tape.push(frame);
+    const events = driver.tick(frame);
+    if (events.includes('Landed') && swapped) landedAfterSwap = true;
+    if (events.includes('GoalReached')) return { tape, reached: true };
+  }
+  return { tape, reached: false };
+}
+
 test('the level registry is ordered 1-10 with linear locks', () => {
   assert.equal(LEVEL_COUNT, 10);
   assert.equal(LEVELS, LEVEL_REGISTRY);
@@ -98,7 +162,7 @@ test('the level registry is ordered 1-10 with linear locks', () => {
   assert.equal(level1Swap, level01Swap);
   assert.equal(LEVEL_01_SWAP, level01Swap);
 
-  const authoredLevels = new Set([1, 6]);
+  const authoredLevels = new Set([1, 2, 6]);
   for (const entry of LEVEL_REGISTRY) {
     assert.equal(
       entry.def === null,
@@ -169,6 +233,173 @@ test('Level 1 carries the authored swap teaching data', () => {
   ]) {
     assert.equal(list.length, 0);
   }
+});
+
+test('Level 2 carries the authored sliding-platform momentum data', () => {
+  assert.equal(isLevelDef(level02Momentum), true);
+  assert.equal(level02Momentum.id, 'level-02-momentum');
+  assert.equal(level02Momentum.name, 'Momentum');
+  assert.equal(level2Momentum, level02Momentum);
+  assert.equal(LEVEL_02_MOMENTUM, level02Momentum);
+  assert.equal(level02Momentum.sparks.length, 3);
+  assert.ok(level02Momentum.checkpoints.length >= 1);
+  assert.ok(level02Momentum.spawn.x < level02Momentum.goal.x);
+
+  assert.equal(level02Momentum.movers.length, 1);
+  const mover = level02Momentum.movers[0];
+  assert.equal(mover.periodSeconds * 60, 240);
+  assert.ok(mover.waypoints.length >= 2);
+  assert.ok(
+    mover.waypoints[1].x > mover.waypoints[0].x,
+    'the platform slides right out of its starting position',
+  );
+  assert.equal(mover.waypoints[0].y, mover.waypoints[1].y);
+  assert.equal(
+    level02Momentum.hints?.[0].text,
+    'Jump, then SHIFT / X in mid-air',
+  );
+  assert.equal(level02Momentum.crumbles.length, 0);
+  assert.equal(level02Momentum.enemies.length, 0);
+  assert.equal(level02Momentum.emitters.length, 0);
+});
+
+test('a scripted Level 2 tape swaps mid-air and reaches the goal', () => {
+  const { tape, reached } = recordMomentumTape(level02Momentum);
+  assert.equal(reached, true, 'the momentum tape must reach the goal');
+  assert.ok(tape.length > 0 && tape.length < 1200);
+
+  const sim = new Sim(level02Momentum);
+  const moverDef = level02Momentum.movers[0];
+  let swapTick = -1;
+  let landingTick = -1;
+  let moverXAtSwap = 0;
+  let goalTick = -1;
+
+  for (let tick = 0; tick < tape.length; tick += 1) {
+    const wasGrounded = sim.player.grounded;
+    const events = sim.tick(tape[tick]);
+
+    if (events.includes('SwappedNight')) {
+      assert.equal(wasGrounded, false, 'the swap happens in mid-air');
+      assert.equal(sim.player.vx, 9, 'the swap keeps the run velocity');
+      swapTick = tick;
+      moverXAtSwap = sim.state.world.movers[0].x;
+    }
+    if (swapTick >= 0 && landingTick < 0 && events.includes('Landed')) {
+      const mover = sim.state.world.movers[0];
+      landingTick = tick;
+      assert.ok(
+        mover.x < moverXAtSwap,
+        'Night rewinds the platform back under the jump arc',
+      );
+      assert.equal(sim.player.grounded, true);
+      assert.ok(
+        Math.abs(
+          sim.player.y -
+            (mover.y + moverDef.rect.height + PLAYER_HEIGHT / 2),
+        ) < 1e-6,
+        'the player lands on the mover top',
+      );
+      const platform = moverRect(moverDef, mover);
+      const feet = playerAabb(sim.player);
+      assert.ok(feet.x + feet.width > platform.x);
+      assert.ok(feet.x < platform.x + platform.width);
+    }
+    if (events.includes('GoalReached') && goalTick < 0) goalTick = tick + 1;
+  }
+
+  assert.ok(swapTick >= 0, 'the tape contains the mid-air swap');
+  assert.ok(landingTick > swapTick, 'the player lands after the swap');
+  assert.equal(goalTick, tape.length, 'GoalReached lands on the final tape tick');
+  assert.equal(sim.state.status, 'complete');
+});
+
+test('Day alone cannot reach the Level 2 goal', () => {
+  const sim = new Sim(level02Momentum);
+  let jumped = false;
+  let jumpHeldTicks = 0;
+  for (let tick = 0; tick < 600; tick += 1) {
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    const jumpPressed =
+      !jumped && sim.player.grounded && sim.player.x > -1.6;
+    if (jumpPressed) {
+      jumped = true;
+      jumpHeldTicks = 25;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed: false,
+    });
+    assert.equal(events.includes('GoalReached'), false);
+  }
+  assert.equal(sim.mode, 'day');
+  assert.equal(sim.state.status, 'playing');
+});
+
+test('a late Level 2 swap on a short jump hold still lands and finishes', () => {
+  // Sloppier execution than the canonical tape: jump later off the edge,
+  // hold the jump barely long enough for a full arc, and swap well after
+  // the apex while falling. The rewound platform must still be under the arc.
+  const sim = new Sim(level02Momentum);
+  let jumpHeldTicks = 0;
+  let firstJumpTick = -1;
+  let swapped = false;
+  let landedAfterSwap = false;
+  let secondJump = false;
+  let reached = false;
+  for (let tick = 0; tick < 600; tick += 1) {
+    const player = sim.player;
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    let jumpPressed = false;
+    let swapPressed = false;
+    if (firstJumpTick < 0) {
+      if (player.grounded && player.x > -1.2) {
+        jumpPressed = true;
+        jumpHeldTicks = 10;
+        firstJumpTick = tick;
+      }
+    } else if (!swapped) {
+      if (tick - firstJumpTick >= 25) {
+        swapPressed = true;
+        swapped = true;
+      }
+    } else if (landedAfterSwap && !secondJump && player.grounded) {
+      jumpPressed = true;
+      jumpHeldTicks = 10;
+      secondJump = true;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed,
+    });
+    if (swapped && !landedAfterSwap && events.includes('Landed')) {
+      landedAfterSwap = true;
+    }
+    if (events.includes('GoalReached')) {
+      reached = true;
+      break;
+    }
+  }
+  assert.equal(swapped, true);
+  assert.equal(landedAfterSwap, true, 'the late swap still lands on the platform');
+  assert.equal(reached, true, 'the late-swap line reaches the goal');
+});
+
+test('a missed Level 2 platform falls out instead of stranding the run', () => {
+  const sim = new Sim(level02Momentum);
+  let died = false;
+  for (let tick = 0; tick < 180; tick += 1) {
+    if (sim.tick({ move: 1 }).includes('Died')) {
+      died = true;
+      break;
+    }
+  }
+  assert.equal(died, true, 'the open pit must kill rather than trap');
+  assert.ok(sim.player.y < -1, 'the player fell below the shelf tops');
 });
 
 test('the night-only ledge is solid in Night and intangible in Day', () => {
