@@ -317,7 +317,10 @@ export class Renderer {
   }
 
   setMode(mode: GameMode): GameMode {
-    if (mode === this.mode) return this.mode;
+    if (mode === this.mode) {
+      this.postFx.setMode(mode);
+      return this.mode;
+    }
     this.applyMode(mode);
     this.syncStaticVisibility();
     // Loading straight into Night is not a swap; a mode change after the
@@ -347,6 +350,19 @@ export class Renderer {
 
   togglePostFx(): boolean {
     return this.setPostFxEnabled(!this.postFx.isEnabled());
+  }
+
+  /** Probe/test hook forwarded to the Post FX FPS monitor. */
+  debugForceFps(fps: number, seconds?: number): boolean {
+    return this.postFx.debugForceFps(fps, seconds);
+  }
+
+  forceFps(fps: number, seconds?: number): boolean {
+    return this.debugForceFps(fps, seconds);
+  }
+
+  simulateLowFps(fps: number, seconds?: number): boolean {
+    return this.debugForceFps(fps, seconds);
   }
 
   togglePostFX(): boolean {
@@ -498,6 +514,10 @@ export class Renderer {
     this.canvas.dataset.mode = mode;
     this.canvas.dataset.background = this.palette.background;
     this.canvas.style.background = this.palette.background;
+    // Post FX derives its Night-only effects from its own mode copy; keep
+    // it in step on every palette change, including state-driven swaps
+    // adopted in render(), or the Night shader pass never enables.
+    this.postFx?.setMode(mode);
     // Keep :root palette variables coherent even when the mode was flipped
     // by a direct renderer call rather than through the app shell.
     if (typeof document !== 'undefined') {

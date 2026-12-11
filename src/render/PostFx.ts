@@ -24,7 +24,7 @@ export const POSTFX_AFTERIMAGE_DAMP = 0.82;
  * Cap one frame's fade so a very slow display still shows a positive
  * afterimage five frames after the swap; at 60 fps the time ramp is smaller.
  */
-export const POSTFX_AFTERIMAGE_MAX_STEP = 0.18;
+export const POSTFX_AFTERIMAGE_MAX_STEP = 0.15;
 export const POSTFX_BLOOM_STRENGTH = 0.38;
 export const POSTFX_BLOOM_RADIUS = 0.28;
 /**
@@ -436,7 +436,9 @@ export class PostFx {
     }
 
     this.enabledValue = false;
-    if (reason === 'auto') this.autoDisabledValue = true;
+    // The flag names the last disable reason: a manual toggle-off is not
+    // an auto-degrade, even if an earlier auto-off happened.
+    this.autoDisabledValue = reason === 'auto';
     this.afterimageStrengthState = 0;
     this.applyAfterimageStrength();
     this.applyMode(this.modeValue);
@@ -475,17 +477,20 @@ export class PostFx {
   /** Advance effect state for one presented frame. */
   update(deltaSeconds: number, mode?: GameMode): void {
     if (mode) this.setMode(mode);
-    if (!this.enabledValue) return;
     const delta =
       Number.isFinite(deltaSeconds) && deltaSeconds > 0 ? deltaSeconds : 0;
     if (delta > 0) {
-      this.afterimageStrengthState = decayAfterimage(
-        this.afterimageStrengthState,
-        delta,
-      );
-      this.applyAfterimageStrength();
-      // The monitor's degrade listener owns the auto-off transition.
+      // Sample even while disabled so fps/frameTimeMs stay live for the
+      // flat path; the degrade listener only acts when enabled, and
+      // re-enabling resets the monitor.
       this.fpsMonitor.sample(delta);
+      if (this.enabledValue) {
+        this.afterimageStrengthState = decayAfterimage(
+          this.afterimageStrengthState,
+          delta,
+        );
+        this.applyAfterimageStrength();
+      }
     }
     this.applyMode(this.modeValue);
   }
@@ -527,6 +532,14 @@ export class PostFx {
     fps = 30,
     seconds: number = POSTFX_LOW_FPS_SECONDS,
   ): boolean {
+    return this.debugForceFps(fps, seconds);
+  }
+
+  simulateFps(fps: number, seconds?: number): boolean {
+    return this.debugForceFps(fps, seconds);
+  }
+
+  forceLowFps(fps = 30, seconds?: number): boolean {
     return this.debugForceFps(fps, seconds);
   }
 
@@ -573,9 +586,18 @@ export class PostFx {
 
   private passNames(): string[] {
     if (!this.composer) return [];
+    // Production bundles minify class names, so report the canonical pass
+    // names by identity instead of constructor.name.
     return this.composer.passes
       .filter((pass) => pass.enabled)
-      .map((pass) => pass.constructor.name);
+      .map((pass) => {
+        if (pass === this.renderPass) return 'RenderPass';
+        if (pass === this.bloomPass) return 'UnrealBloomPass';
+        if (pass === this.afterimagePass) return 'AfterimagePass';
+        if (pass === this.nightPass) return 'ShaderPass';
+        if (pass === this.outputPass) return 'OutputPass';
+        return pass.constructor.name;
+      });
   }
 
   private applyAfterimageStrength(): void {

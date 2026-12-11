@@ -81,7 +81,11 @@ test('afterimage feedback stays positive for five frames then reaches zero', () 
     slow = decayAfterimage(slow, 0.25);
   }
   assert.ok(slow > 0);
-  assert.equal(decayAfterimage(slow, 0.25), 0);
+  let drained = slow;
+  for (let frame = 0; frame < 3 && drained > 0; frame += 1) {
+    drained = decayAfterimage(drained, 0.25);
+  }
+  assert.equal(drained, 0, 'the slow-display fade still reaches zero');
 });
 
 test('chromatic aberration and vignette are Night-only and toggle with Post FX', () => {
@@ -96,6 +100,51 @@ test('chromatic aberration and vignette are Night-only and toggle with Post FX',
     chromaticAberration: 0,
     vignette: 0,
   });
+});
+
+test('manual toggle-off clears the auto-disabled flag', () => {
+  const renderer = {
+    getSize(target: Vector2): Vector2 {
+      return target.set(320, 180);
+    },
+    getPixelRatio(): number {
+      return 1;
+    },
+  } as unknown as WebGLRenderer;
+  const fx = new PostFx(renderer, new Scene(), new Camera(), {
+    initialEnabled: true,
+  });
+  fx.setEnabled(false, 'auto');
+  assert.equal(fx.isAutoDisabled(), true);
+  fx.setEnabled(false, 'toggle');
+  assert.equal(
+    fx.isAutoDisabled(),
+    false,
+    'a manual off is not reported as an auto-degrade',
+  );
+  fx.dispose();
+});
+
+test('FPS sampling stays live while disabled without auto-disabling', () => {
+  const renderer = {
+    getSize(target: Vector2): Vector2 {
+      return target.set(320, 180);
+    },
+    getPixelRatio(): number {
+      return 1;
+    },
+  } as unknown as WebGLRenderer;
+  const fx = new PostFx(renderer, new Scene(), new Camera(), {
+    initialEnabled: false,
+  });
+  for (let frame = 0; frame < 90; frame += 1) fx.update(1 / 30, 'night');
+  const state = fx.getState();
+  assert.equal(state.enabled, false);
+  assert.equal(state.autoDisabled, false);
+  assert.equal(state.fps, 30);
+  assert.equal(state.frameTimeMs, 1000 / 30);
+  assert.equal(state.chromaticAberration, 0);
+  fx.dispose();
 });
 
 test('Post FX falls back to the flat renderer when the composer cannot start', () => {

@@ -370,6 +370,9 @@ interface HalfLightDebugApi {
   getPostFxState(): PostFxDebugState | null;
   setPostFx(enabled: boolean): boolean;
   togglePostFx(): boolean;
+  forceFps(fps: number, seconds?: number): boolean;
+  debugForceFps(fps: number, seconds?: number): boolean;
+  simulateLowFps(fps: number, seconds?: number): boolean;
   setPlayer(x: number, y: number): void;
   playerScreen(): { x: number; y: number };
   palette: {
@@ -954,6 +957,15 @@ function boot(): void {
       togglePostFx(): boolean {
         return togglePostFxEnabled();
       },
+      forceFps(fps: number, seconds?: number): boolean {
+        return renderer?.postFx.debugForceFps(fps, seconds) ?? false;
+      },
+      debugForceFps(fps: number, seconds?: number): boolean {
+        return renderer?.postFx.debugForceFps(fps, seconds) ?? false;
+      },
+      simulateLowFps(fps: number, seconds?: number): boolean {
+        return renderer?.postFx.debugForceFps(fps, seconds) ?? false;
+      },
       setPlayer(x: number, y: number): void {
         simState.persistent.player.x = x;
         simState.persistent.player.y = y;
@@ -1061,6 +1073,9 @@ function boot(): void {
   globals.setPostFx = setPostFxEnabled;
   globals.setPostFX = setPostFxEnabled;
   globals.togglePostFx = togglePostFxEnabled;
+  globals.forceFps = (fps: number, seconds?: number): boolean =>
+    renderer?.postFx.debugForceFps(fps, seconds) ?? false;
+  globals.debugForceFps = globals.forceFps;
   globals.renderer = renderer;
   globals.scene = renderer?.scene ?? null;
   globals.camera = renderer?.camera ?? null;
