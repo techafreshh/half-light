@@ -57,6 +57,19 @@ test('holding move for 60 ticks covers between 8.5 and 9.5 tiles', () => {
   assert.equal(AIR_CONTROL, 0.7);
 });
 
+test('a player placed sunk into the floor still runs from its placement', () => {
+  const sim = new Sim(createFlatLevel());
+  // Bottom-left style placement: centre y = 0 is inside the floor (top y = 0).
+  sim.setPlayer({ x: 0, y: 0, vx: 0, vy: 0, grounded: false });
+  for (let tick = 0; tick < 60; tick += 1) sim.tick({ move: 1 });
+  assert.ok(
+    sim.player.x >= 8.5 && sim.player.x <= 9.5,
+    `sunk start displacement ${sim.player.x} outside [8.5, 9.5]`,
+  );
+  assert.equal(sim.player.grounded, true);
+  assert.ok(Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9);
+});
+
 test('a held jump reaches the 3.2 tile apex; release cuts it short', () => {
   const held = new Sim(createFlatLevel());
   const startY = held.player.y;
@@ -81,6 +94,23 @@ test('a held jump reaches the 3.2 tile apex; release cuts it short', () => {
   }
   assert.ok(cutApex < heldApex - 1, 'release must shorten the jump');
   assert.ok(FAST_FALL_GRAVITY > GRAVITY, 'fall gravity must be stronger');
+});
+
+test('jump cut applies after the press tick, not on it', () => {
+  const apexOf = (laterHeld: boolean): number => {
+    const sim = new Sim(createFlatLevel());
+    const startY = sim.player.y;
+    // Press frame from an idle template: jumpHeld starts false.
+    sim.tick({ jumpPressed: true, jumpHeld: false });
+    let apex = sim.player.y - startY;
+    for (let tick = 0; tick < 90; tick += 1) {
+      sim.tick(laterHeld ? { jumpHeld: true } : {});
+      apex = Math.max(apex, sim.player.y - startY);
+    }
+    return apex;
+  };
+  assert.ok(Math.abs(apexOf(true) - JUMP_APEX_TILES) < 0.05);
+  assert.ok(apexOf(false) < 1.5, 'a tap must stay a short hop');
 });
 
 test('coyote time accepts a jump 5 ticks after leaving a ledge', () => {
@@ -256,6 +286,31 @@ test('normalizeInput accepts moveX/left/right/jump/swap aliases', () => {
   });
   // Canonical fields still win over aliases.
   assert.equal(normalizeInput({ move: -1, right: true } as never).move, -1);
+});
+
+test('Sim.tick accepts a leading fixed step as well as a trailing one', () => {
+  const leading = new Sim(createFlatLevel());
+  const trailing = new Sim(createFlatLevel());
+  for (let tick = 0; tick < 60; tick += 1) {
+    leading.tick(1 / 60, { move: 1 });
+    trailing.tick({ move: 1 }, 1 / 60);
+  }
+  assert.equal(leading.player.x, trailing.player.x);
+  assert.equal(leading.player.vx, trailing.player.vx);
+  assert.ok(leading.player.x >= 8.5 && leading.player.x <= 9.5);
+});
+
+test('Sim accepts flat player fields on its options object', () => {
+  const sim = new Sim(createFlatLevel(), {
+    x: 0,
+    y: 5,
+    vx: 3,
+    vy: 4,
+    grounded: false,
+  } as never);
+  assert.ok(sim.tick({ swapPressed: true }).includes('SwappedNight'));
+  assert.equal(sim.player.vx, 3);
+  assert.equal(sim.player.vy, 4);
 });
 
 test('sim files never call Math.random', () => {

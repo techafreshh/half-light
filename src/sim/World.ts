@@ -300,6 +300,16 @@ export class World {
     mode: GameMode = 'day',
   ): CollisionResult {
     const box = playerAabb(player);
+    // A caller may place the player sunk into the floor (e.g. a bottom-left
+    // spawn convention). Lift out upward first, otherwise the horizontal
+    // pass would read the overlap as a wall and eject the player sideways.
+    const centreY = box.y + box.height / 2;
+    for (const solid of this.activeSolids(mode)) {
+      if (!overlaps(box, solid)) continue;
+      if (centreY >= solid.y + solid.height / 2) {
+        box.y = Math.max(box.y, solid.y + solid.height);
+      }
+    }
     const result = this.moveAabb(box, deltaX, deltaY, mode);
     player.x = box.x + PLAYER_WIDTH / 2;
     player.y = box.y + PLAYER_HEIGHT / 2;

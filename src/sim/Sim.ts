@@ -25,6 +25,32 @@ export interface SimOptions {
   tickSeconds?: number;
 }
 
+type TickInput = InputFrame | Partial<InputFrame>;
+
+const PLAYER_FIELDS = [
+  'x',
+  'y',
+  'vx',
+  'vy',
+  'grounded',
+  'facing',
+  'coyoteTicks',
+  'jumpBufferTicks',
+  'swapCooldownTicks',
+] as const;
+
+/** Player fields passed flat on the options object, not nested under `player`. */
+function pickPlayerFields(options: SimOptions): Partial<PlayerState> {
+  const picked: Partial<PlayerState> = {};
+  const record = options as unknown as Record<string, unknown>;
+  for (const field of PLAYER_FIELDS) {
+    if (field in record) {
+      (picked as Record<string, unknown>)[field] = record[field];
+    }
+  }
+  return picked;
+}
+
 function looksLikeLevel(value: unknown): value is Partial<LevelDef> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
@@ -81,6 +107,7 @@ export class Sim {
     const resolved = resolveConstructorArgs(levelOrOptions, options);
     this.assist = Boolean(resolved.options.assist);
     this.playerOverrides = {
+      ...pickPlayerFields(resolved.options),
       ...(resolved.options.player ?? {}),
       ...(resolved.options.spawn
         ? { x: resolved.options.spawn.x, y: resolved.options.spawn.y }
@@ -150,8 +177,26 @@ export class Sim {
     this.state = this.buildState();
   }
 
-  /** Advance exactly one 60 Hz tick and return the events it emitted. */
-  tick(input?: InputFrame | Partial<InputFrame>): SimEvent[] {
+  /**
+   * Advance exactly one 60 Hz tick and return the events it emitted.
+   * Accepts `tick(frame)`, `tick(frame, dt)` or `tick(dt, frame)`; the Loop
+   * vocabulary passes the fixed step first, the sim vocabulary the frame.
+   */
+  tick(
+    inputOrDt?: TickInput | number,
+    maybeInputOrDt?: TickInput | number,
+  ): SimEvent[] {
+    let input: TickInput | undefined;
+    let dt: number | undefined;
+    if (typeof inputOrDt === 'number') {
+      dt = inputOrDt;
+      if (maybeInputOrDt && typeof maybeInputOrDt === 'object') {
+        input = maybeInputOrDt;
+      }
+    } else {
+      input = inputOrDt;
+      if (typeof maybeInputOrDt === 'number') dt = maybeInputOrDt;
+    }
     const frame = normalizeInput(input);
     const player = this.state.persistent.player;
     const events: SimEvent[] = [];
@@ -174,6 +219,7 @@ export class Sim {
     const result = stepPlayer(player, frame, this.world, {
       mode: this.state.mode,
       swapAccepted: swapped,
+      dt,
     });
 
     if (result.jumped) events.push('Jumped');
@@ -184,16 +230,16 @@ export class Sim {
     return events;
   }
 
-  step(input?: InputFrame | Partial<InputFrame>): SimEvent[] {
-    return this.tick(input);
+  step(input?: TickInput | number, maybe?: TickInput | number): SimEvent[] {
+    return this.tick(input, maybe);
   }
 
-  advance(input?: InputFrame | Partial<InputFrame>): SimEvent[] {
-    return this.tick(input);
+  advance(input?: TickInput | number, maybe?: TickInput | number): SimEvent[] {
+    return this.tick(input, maybe);
   }
 
-  update(input?: InputFrame | Partial<InputFrame>): SimEvent[] {
-    return this.tick(input);
+  update(input?: TickInput | number, maybe?: TickInput | number): SimEvent[] {
+    return this.tick(input, maybe);
   }
 }
 

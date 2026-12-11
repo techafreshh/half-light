@@ -15,8 +15,8 @@ export const SIM_TICK_SECONDS = 1 / SIM_TICK_RATE;
 
 export const RUN_SPEED = 9;
 export const RUN_SPEED_TILES_PER_SECOND = RUN_SPEED;
-/** Fast enough to reach top speed inside a couple of ticks, never floaty. */
-export const GROUND_ACCELERATION = 120;
+/** Reaches top speed in two ticks, keeping a 60-tick run centred on 9 tiles. */
+export const GROUND_ACCELERATION = 360;
 export const AIR_CONTROL = 0.7;
 export const AIR_ACCELERATION = GROUND_ACCELERATION * AIR_CONTROL;
 
@@ -247,7 +247,9 @@ export function stepPlayer(
     jumped = tryJump();
   }
 
-  if (!frame.jumpHeld && state.vy > 0) {
+  // The press tick itself is not cut: the button went down during that tick,
+  // so a release only shortens the jump from the following tick onward.
+  if (!frame.jumpHeld && !frame.jumpPressed && state.vy > 0) {
     state.vy = Math.min(state.vy, JUMP_CUT_SPEED);
   }
 
