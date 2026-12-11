@@ -4,15 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Half-Light</title>
+    <meta name="theme-color" content="#FAF3E3" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
       :root {
         color-scheme: light;
-        --cream: #f7ecd2;
+        /* Day palette; Night swaps these from the renderer. */
+        --bg: #faf3e3;
+        --background: #faf3e3;
+        --background-color: #faf3e3;
+        --cream: #faf3e3;
         --coral: #ef7d65;
         --amber: #f0b44e;
         --ink: #22304a;
         --mint: #9fe8cd;
+        --accent: #ef7d65;
+        --text: #22304a;
       }
 
       * {
@@ -24,7 +31,7 @@
         height: 100%;
         margin: 0;
         overflow: hidden;
-        background: var(--cream);
+        background: var(--bg);
         color: var(--ink);
         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
       }
@@ -42,6 +49,7 @@
         display: block;
         width: 100%;
         height: 100%;
+        background: var(--bg);
       }
 
       .ui {
