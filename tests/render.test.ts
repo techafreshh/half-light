@@ -28,7 +28,12 @@ import {
   isInsideView,
   worldToNdc,
 } from '../src/render/framing.ts';
-import { wispScaleFor, wispStretchFor, Wisp } from '../src/render/Wisp.ts';
+import {
+  DEATH_BURST_SECONDS,
+  wispScaleFor,
+  wispStretchFor,
+  Wisp,
+} from '../src/render/Wisp.ts';
 import { createOutlinedRect, trailSegmentQuad } from '../src/render/Shapes.ts';
 import {
   isEntityVisibleInMode,
@@ -334,5 +339,43 @@ test('wisp inverts its accent on swap and stretches while airborne', () => {
   assert.ok(wisp.squashStretch > 0.5);
   assert.ok(wisp.group.scale.y > 1);
   assert.ok(wisp.group.scale.x < 1);
+  wisp.dispose();
+});
+
+test('death hides the wisp and pops a world-anchored burst, then it fades', () => {
+  const wisp = new Wisp(DAY_PALETTE);
+  assert.equal(wisp.isBursting, false);
+  assert.equal(wisp.burstGroup.visible, false);
+
+  const dead = createInitialSimState();
+  dead.tick = 500;
+  dead.status = 'dead';
+  dead.persistent.player.x = 3;
+  dead.persistent.player.y = -4;
+  wisp.update(dead, 1 / 60);
+  assert.equal(wisp.group.visible, false, 'freeze-frame hides the wisp');
+  assert.equal(wisp.isBursting, true);
+  assert.equal(wisp.burstGroup.visible, true);
+  assert.deepEqual(
+    { x: wisp.burstGroup.position.x, y: wisp.burstGroup.position.y },
+    { x: 3, y: -4 },
+  );
+  const ring = wisp.burstGroup.children[0] as Mesh;
+  const ringScaleAtDeath = ring.scale.x;
+  assert.ok(ringScaleAtDeath >= 1);
+
+  // The burst outlives the freeze at the death spot, then fades away.
+  const playing = createInitialSimState();
+  playing.tick = 501;
+  playing.persistent.player.x = -4.5;
+  playing.persistent.player.y = 0.5;
+  wisp.update(playing, 1 / 60);
+  assert.equal(wisp.group.visible, true, 'respawned wisp is drawn again');
+  assert.equal(wisp.burstGroup.position.x, 3, 'burst stays at the death spot');
+  assert.ok((wisp.burstGroup.children[0] as Mesh).scale.x > ringScaleAtDeath);
+  for (let frame = 0; frame < 60; frame += 1) wisp.update(playing, 1 / 60);
+  assert.equal(wisp.isBursting, false);
+  assert.equal(wisp.burstGroup.visible, false);
+  assert.ok(wisp.burstAgeSeconds >= DEATH_BURST_SECONDS);
   wisp.dispose();
 });

@@ -83,6 +83,10 @@ export interface LevelDef {
   sparks: Vec2[];
   /** Ordered checkpoints; assist mode may add one extra later. */
   checkpoints: Vec2[];
+  /** Optional spike/lava rects. Contact is lethal in either mode. */
+  hazards?: Rect[];
+  /** Alias some authored levels use for hazards; both are queried by Sim. */
+  spikes?: Rect[];
   hints?: HintDef[];
   narrativeAfter?: string;
 }

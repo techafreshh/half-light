@@ -1,16 +1,35 @@
+import {
+  activateCheckpoint,
+  checkpointPosition,
+  isCheckpointActive,
+  playerTouchesCheckpoint,
+} from '../entities/Checkpoint.ts';
 import { enterGoal } from '../entities/Goal.ts';
+import {
+  collectSpark,
+  isSparkCollected,
+  playerTouchesSpark,
+  sparkMask,
+} from '../entities/Spark.ts';
 import type { InputFrame } from '../input/InputFrame.ts';
-import type { LevelDef, SolidDef, Vec2 } from '../levels/types.ts';
+import type { LevelDef, Rect, SolidDef, Vec2 } from '../levels/types.ts';
 import type { SimEvent } from './events.ts';
 import { acceptSwap, normalizeInput, stepPlayer } from './Player.ts';
 import {
   ASSIST_REWIND_CAPACITY,
   REWIND_CAPACITY,
   RewindBuffer,
+  cloneRewindableState,
 } from './RewindBuffer.ts';
-import { World, type LevelInput } from './World.ts';
-import type { GameMode, PlayerState, SimState } from './types.ts';
+import { World, overlaps, playerAabb, type LevelInput } from './World.ts';
+import type {
+  GameMode,
+  PlayerState,
+  RewindableState,
+  SimState,
+} from './types.ts';
 import {
+  createEmptyRewindableState,
   createInitialPersistentState,
   createInitialPlayerState,
   createInitialSimState,
@@ -28,6 +47,47 @@ export interface SimOptions {
 }
 
 type TickInput = InputFrame | Partial<InputFrame>;
+
+/** 60 ms freeze-frame at the fixed 60 Hz rate; four ticks is 66.7 ms. */
+export const DEATH_FREEZE_MS = 60;
+export const DEATH_FREEZE_SECONDS = DEATH_FREEZE_MS / 1000;
+export const DEATH_FREEZE_TICKS = Math.ceil(DEATH_FREEZE_SECONDS * 60);
+export const RESPAWN_DELAY_TICKS = DEATH_FREEZE_TICKS;
+export const RESPAWN_TICKS = DEATH_FREEZE_TICKS;
+/** The whole death -> playable respawn must stay below this budget. */
+export const RESPAWN_BUDGET_MS = 500;
+export const RESPAWN_BUDGET_SECONDS = RESPAWN_BUDGET_MS / 1000;
+export const RESPAWN_BUDGET_TICKS = RESPAWN_BUDGET_SECONDS * 60;
+/** Below every solid by this much is a fall-out, not a deep pit. */
+export const FALL_OUT_DEPTH = 8;
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Kill plane derived from the level's lowest authored surface. A platform
+ * level may sit at any height; falling this far below its floor is fatal.
+ */
+export function fallOutY(
+  level: Pick<LevelDef, 'spawn' | 'solids'>,
+): number {
+  let lowest = Infinity;
+  for (const solid of level.solids ?? []) {
+    if (!Number.isFinite(solid.y)) continue;
+    lowest = Math.min(lowest, solid.y);
+  }
+  const spawnY = finite(level.spawn?.y, 0);
+  const base = Number.isFinite(lowest) ? Math.min(lowest, spawnY) : spawnY;
+  return base - FALL_OUT_DEPTH;
+}
+
+/** Hazard rects may arrive as `hazards` or the `spikes` alias. */
+export function levelHazards(level: LevelDef): Rect[] {
+  const hazards = Array.isArray(level.hazards) ? level.hazards : [];
+  const spikes = Array.isArray(level.spikes) ? level.spikes : [];
+  return [...hazards, ...spikes];
+}
 
 const PLAYER_FIELDS = [
   'x',
@@ -103,6 +163,11 @@ export class Sim {
   state: SimState;
 
   private readonly playerOverrides: Partial<PlayerState>;
+  /** World snapshot captured the moment the latest checkpoint was touched. */
+  private checkpointWorld: RewindableState = createEmptyRewindableState();
+  private respawnPoint: Vec2 = { x: 0, y: 0 };
+  private checkpointMode: GameMode = 'day';
+  private deathFreezeRemaining = 0;
 
   constructor(
     levelOrOptions?: SimLevelInput | SimOptions,
@@ -138,6 +203,10 @@ export class Sim {
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
     this.rewindBuffer.record(state.world, 0);
+    this.checkpointWorld = cloneRewindableState(state.world);
+    this.respawnPoint = { x: spawn.x, y: spawn.y };
+    this.checkpointMode = state.mode;
+    this.deathFreezeRemaining = 0;
     return state;
   }
 
@@ -164,6 +233,34 @@ export class Sim {
 
   get tickCount(): number {
     return this.state.tick;
+  }
+
+  /** Remaining freeze ticks after a death; zero while alive. */
+  get deathFreezeTicks(): number {
+    return this.deathFreezeRemaining;
+  }
+
+  get isDead(): boolean {
+    return this.state.status === 'dead' || this.deathFreezeRemaining > 0;
+  }
+
+  /** Latest checkpoint point, or the level spawn before any touch. */
+  get respawnPosition(): Vec2 {
+    return { ...this.respawnPoint };
+  }
+
+  get checkpoint(): Vec2 {
+    return this.respawnPosition;
+  }
+
+  /** Y below which the player is considered fallen out of the level. */
+  get killPlane(): number {
+    return fallOutY(this.world.level);
+  }
+
+  /** Bitmask mirror of persistent spark progress (bit 0 = first spark). */
+  get sparkMask(): number {
+    return sparkMask(this.state, this.world.level.id);
   }
 
   getPlayer(): PlayerState {
@@ -200,6 +297,67 @@ export class Sim {
     this.state = this.buildState();
   }
 
+  /** Grant one spark by index or id; true only on the first grant. */
+  collectSparkAt(indexOrId: number | string): boolean {
+    return collectSpark(this.state, indexOrId, this.world.level.id);
+  }
+
+  collectSpark(indexOrId: number | string): boolean {
+    return this.collectSparkAt(indexOrId);
+  }
+
+  /** Activate one checkpoint by index or id; true only on first touch. */
+  activateCheckpointAt(indexOrId: number | string): boolean {
+    if (!activateCheckpoint(this.state, indexOrId, this.world.level.id)) {
+      return false;
+    }
+    this.markCheckpoint(indexOrId);
+    return true;
+  }
+
+  activateCheckpoint(indexOrId: number | string): boolean {
+    return this.activateCheckpointAt(indexOrId);
+  }
+
+  getSparkMask(): number {
+    return this.sparkMask;
+  }
+
+  getDeaths(): number {
+    return this.state.persistent.deaths;
+  }
+
+  getTimerTicks(): number {
+    return this.state.persistent.timerTicks;
+  }
+
+  /** Kill the player immediately. Returns false when already dead/complete. */
+  die(): boolean {
+    if (this.state.status !== 'playing' || this.deathFreezeRemaining > 0) {
+      return false;
+    }
+    this.beginDeath();
+    return true;
+  }
+
+  kill(): boolean {
+    return this.die();
+  }
+
+  triggerDeath(): boolean {
+    return this.die();
+  }
+
+  /** Skip the freeze and respawn now; used by restart/debug tooling. */
+  respawnNow(): void {
+    if (this.state.status !== 'dead' && this.deathFreezeRemaining === 0) return;
+    this.respawnAtCheckpoint();
+  }
+
+  respawn(): void {
+    this.respawnNow();
+  }
+
   /**
    * Advance exactly one 60 Hz tick and return the events it emitted.
    * Accepts `tick(frame)`, `tick(frame, dt)` or `tick(dt, frame)`; the Loop
@@ -209,6 +367,14 @@ export class Sim {
     inputOrDt?: TickInput | number,
     maybeInputOrDt?: TickInput | number,
   ): SimEvent[] {
+    const events: SimEvent[] = [];
+    // The freeze frame is simulated time too: the timer is permanent progress
+    // and keeps running while the player waits to respawn.
+    if (this.state.status === 'dead') {
+      this.advanceDeath();
+      return events;
+    }
+
     let input: TickInput | undefined;
     let dt: number | undefined;
     if (typeof inputOrDt === 'number') {
@@ -222,7 +388,6 @@ export class Sim {
     }
     const frame = normalizeInput(input);
     const player = this.state.persistent.player;
-    const events: SimEvent[] = [];
     const wasGrounded = player.grounded;
 
     const decision = acceptSwap(player, this.state.mode, frame);
@@ -252,8 +417,19 @@ export class Sim {
     this.state.tick += 1;
     this.state.persistent.timerTicks += 1;
 
+    this.collectSparkPickups(events);
+    this.activateCheckpointPickups(events);
+
     if (enterGoal(this.state, this.world.level)) {
       events.push('DoorOpened', 'GoalReached');
+    }
+
+    if (this.state.status === 'playing' && this.touchesHazard()) {
+      // Progress collected on the fatal tick is already permanent: sparks and
+      // checkpoints were recorded above, then the death counter increments.
+      this.beginDeath();
+      events.push('Died');
+      return events;
     }
 
     if (this.state.mode === 'day') {
@@ -266,6 +442,117 @@ export class Sim {
       );
     }
     return events;
+  }
+
+  private collectSparkPickups(events: SimEvent[]): void {
+    const sparks = this.world.level.sparks ?? [];
+    for (let index = 0; index < sparks.length; index += 1) {
+      if (isSparkCollected(this.state, index, this.world.level.id)) continue;
+      if (!playerTouchesSpark(this.state.persistent.player, sparks[index])) {
+        continue;
+      }
+      if (collectSpark(this.state, index, this.world.level.id)) {
+        events.push('SparkCollected');
+      }
+    }
+  }
+
+  private activateCheckpointPickups(events: SimEvent[]): void {
+    const checkpoints = this.world.level.checkpoints ?? [];
+    for (let index = 0; index < checkpoints.length; index += 1) {
+      if (isCheckpointActive(this.state, index, this.world.level.id)) continue;
+      if (
+        !playerTouchesCheckpoint(
+          this.state.persistent.player,
+          checkpoints[index],
+        )
+      ) {
+        continue;
+      }
+      if (activateCheckpoint(this.state, index, this.world.level.id)) {
+        this.markCheckpoint(index);
+        events.push('Checkpoint');
+      }
+    }
+  }
+
+  private markCheckpoint(indexOrId: number | string): void {
+    this.respawnPoint = checkpointPosition(this.state, this.world.level);
+    // checkpointPosition reads the activated list; an explicit out-of-range id
+    // still resolves to spawn rather than leaving a stale respawn point.
+    if (
+      typeof indexOrId === 'number' &&
+      this.world.level.checkpoints[indexOrId]
+    ) {
+      const point = this.world.level.checkpoints[indexOrId];
+      this.respawnPoint = { x: point.x, y: point.y };
+    }
+    this.checkpointWorld = cloneRewindableState(this.state.world);
+    this.checkpointMode = this.state.mode;
+  }
+
+  /** Hazard contact in either layer: authored rects, enemies, live bullets. */
+  private touchesHazard(): boolean {
+    const player = this.state.persistent.player;
+    if (player.y < fallOutY(this.world.level)) return true;
+    const box = playerAabb(player);
+    for (const hazard of levelHazards(this.world.level)) {
+      if (overlaps(box, hazard)) return true;
+    }
+    const enemyBox = { x: 0, y: 0, width: 0.9, height: 1 };
+    for (const enemy of this.state.world.enemies) {
+      enemyBox.x = enemy.x - enemyBox.width / 2;
+      enemyBox.y = enemy.y - enemyBox.height / 2;
+      if (overlaps(box, enemyBox)) return true;
+    }
+    const bulletBox = { x: 0, y: 0, width: 0.28, height: 0.28 };
+    for (const projectile of this.state.world.projectiles) {
+      if (!projectile.active) continue;
+      bulletBox.x = projectile.x - bulletBox.width / 2;
+      bulletBox.y = projectile.y - bulletBox.height / 2;
+      if (overlaps(box, bulletBox)) return true;
+    }
+    return false;
+  }
+
+  private beginDeath(): void {
+    this.state.status = 'dead';
+    this.deathFreezeRemaining = DEATH_FREEZE_TICKS;
+    const player = this.state.persistent.player;
+    player.vx = 0;
+    player.vy = 0;
+    this.state.persistent.deaths += 1;
+  }
+
+  private advanceDeath(): void {
+    this.state.tick += 1;
+    this.state.persistent.timerTicks += 1;
+    this.deathFreezeRemaining = Math.max(0, this.deathFreezeRemaining - 1);
+    if (this.deathFreezeRemaining === 0) this.respawnAtCheckpoint();
+  }
+
+  /**
+   * Restore the checkpoint world snapshot and rebuild the history ring from
+   * it. Only the player and rewindable world reset; sparks, doors, checkpoints,
+   * deaths and the timer are persistent and therefore survive by construction.
+   */
+  private respawnAtCheckpoint(): void {
+    const player = this.state.persistent.player;
+    player.x = this.respawnPoint.x;
+    player.y = this.respawnPoint.y;
+    player.vx = 0;
+    player.vy = 0;
+    player.grounded = false;
+    player.coyoteTicks = 0;
+    player.jumpBufferTicks = 0;
+    player.swapCooldownTicks = 0;
+    this.state.mode = this.checkpointMode;
+    this.state.world = cloneRewindableState(this.checkpointWorld);
+    this.world.settlePlayer(player, this.state.mode);
+    this.state.status = 'playing';
+    this.deathFreezeRemaining = 0;
+    this.rewindBuffer.clear();
+    this.rewindBuffer.record(this.state.world, this.state.tick);
   }
 
   step(input?: TickInput | number, maybe?: TickInput | number): SimEvent[] {

@@ -312,9 +312,11 @@
         position: absolute;
         top: 1rem;
         left: 50%;
-        display: flex;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
         align-items: center;
         gap: 0.65rem;
+        width: min(94vw, 42rem);
         padding: 0.35rem 0.45rem 0.35rem 0.8rem;
         border: 1.5px solid color-mix(in srgb, var(--ink) 24%, transparent);
         border-radius: 999px;
@@ -322,6 +324,48 @@
         transform: translateX(-50%);
         pointer-events: auto;
         backdrop-filter: blur(6px);
+      }
+
+      .hud-left {
+        grid-column: 1;
+        justify-self: start;
+      }
+
+      .hud-right {
+        grid-column: 3;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        justify-self: end;
+      }
+
+      /* Timer and deaths own the centre column so they sit at the exact
+         horizontal centre of the top-centre HUD pill. */
+      .hud-stats {
+        grid-column: 2;
+        justify-self: center;
+      }
+
+      .hud-stats {
+        display: flex;
+        align-items: baseline;
+        gap: 0.4rem;
+        padding-right: 0.3rem;
+        font-size: 0.7rem;
+        font-weight: 750;
+        letter-spacing: 0.05em;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+
+      .hud-timer {
+        min-width: 2.4em;
+        text-align: right;
+      }
+
+      .hud-deaths {
+        color: color-mix(in srgb, var(--ink) 72%, var(--cream));
       }
 
       .hud-status {
@@ -513,18 +557,27 @@
         </section>
 
         <section id="screen-playing" class="hud" data-screen="playing" aria-label="Playing" hidden>
-          <div class="hud-status"><span class="hud-dot" aria-hidden="true"></span><span>Playing</span></div>
-          <button
-            type="button"
-            class="button button-quiet hud-mute"
-            data-game-action="mute"
-            data-audio-action="mute"
-            aria-pressed="false"
-            aria-label="Mute audio"
-          >
-            Mute
-          </button>
-          <button type="button" class="button hud-pause" data-game-action="pause">Pause</button>
+          <div class="hud-left">
+            <div class="hud-status"><span class="hud-dot" aria-hidden="true"></span><span>Playing</span></div>
+          </div>
+          <div id="hud-stats" class="hud-stats" data-hud="stats" aria-label="Level timer and deaths">
+            <span id="hud-timer" class="hud-timer" data-hud="timer">0:00</span>
+            <span class="hud-separator" aria-hidden="true">·</span>
+            <span id="hud-deaths" class="hud-deaths" data-hud="deaths">Deaths 0</span>
+          </div>
+          <div class="hud-right">
+            <button
+              type="button"
+              class="button button-quiet hud-mute"
+              data-game-action="mute"
+              data-audio-action="mute"
+              aria-pressed="false"
+              aria-label="Mute audio"
+            >
+              Mute
+            </button>
+            <button type="button" class="button hud-pause" data-game-action="pause">Pause</button>
+          </div>
         </section>
 
         <div id="level-hint" class="level-hint" data-screen="playing" hidden></div>
