@@ -9,8 +9,9 @@ export default defineConfig({
   // The shipped artifact is a plain static folder served from any host.
   build: {
     outDir: 'dist',
-    // Three.js is a single ~530 kB chunk in this skeleton (~131 kB gzip).
-    chunkSizeWarningLimit: 600,
+    // Three.js plus its postprocessing addons ship as one ~650 kB chunk
+    // (~165 kB gzip); the jam artifact is a single static bundle by design.
+    chunkSizeWarningLimit: 700,
   },
   // Bind all interfaces so probes and the sandbox port proxy reach the server
   // through either 127.0.0.1 or localhost (which can resolve to ::1).

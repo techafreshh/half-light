@@ -36,6 +36,7 @@ import {
   normalizeSimState,
 } from './normalize';
 import { Wisp } from './Wisp';
+import { PostFx, type PostFxDebugState } from './PostFx';
 import {
   DEFAULT_VIEW_HEIGHT_TILES,
   computeCameraBounds,
@@ -77,6 +78,8 @@ export interface RendererOptions {
   antialias?: boolean;
   pixelRatio?: number;
   level?: LevelDef | null;
+  /** Post FX starts on unless settings load a stored opt-out. */
+  postFx?: boolean;
 }
 
 export interface RendererDebugInfo {
@@ -100,6 +103,7 @@ export interface RendererDebugInfo {
   drawCalls: number;
   level: string | null;
   trails: { series: number; nodes: number; visible: boolean };
+  postFx: PostFxDebugState;
 }
 
 /**
@@ -112,6 +116,7 @@ export class Renderer {
   readonly camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
   readonly three: WebGLRenderer;
   readonly wisp: Wisp;
+  readonly postFx: PostFx;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly viewHeightTiles: number;
@@ -201,6 +206,9 @@ export class Renderer {
     this.wisp = new Wisp(this.palette);
     this.wispGroup.add(this.wisp.group);
     this.scene.add(this.wispGroup);
+    this.postFx = new PostFx(this.three, this.scene, this.camera, {
+      initialEnabled: options.postFx !== false,
+    });
 
     this.resize(
       canvas.clientWidth || 1,
@@ -276,9 +284,10 @@ export class Renderer {
     if (this.lastState) this.updateCamera(this.lastState);
     this.three.setPixelRatio(this.pixelRatio);
     this.three.setSize(this.width, this.height, false);
+    this.postFx.setSize(this.width, this.height, this.pixelRatio);
   }
 
-  render(state: SimState, _alpha = 0): void {
+  render(state: SimState, _alpha = 0, deltaSeconds?: number): void {
     const effective = normalizeSimState(state ?? this.lastState, this.mode);
     if (!effective) return;
     state = effective;
@@ -288,7 +297,12 @@ export class Renderer {
     // renderer writing back into the SimState it was handed.
     if (state.mode !== this.lastStateMode) {
       this.lastStateMode = state.mode;
-      if (state.mode !== this.mode) this.applyMode(state.mode);
+      if (state.mode !== this.mode) {
+        this.applyMode(state.mode);
+        // The opening palette is not a swap; only a later mode change fires
+        // the afterimage.
+        if (this.frameCount > 0) this.postFx.triggerAfterimage();
+      }
     }
     this.syncStaticVisibility();
     this.recordTrail(state);
@@ -296,18 +310,71 @@ export class Renderer {
     this.wisp.update(state, 1 / 60);
     this.updateCamera(state);
     this.buildTrail(state);
-    this.three.render(this.scene, this.camera);
+    const delta = this.resolveFrameDelta(deltaSeconds);
+    this.postFx.update(delta);
+    this.paintFrame(delta);
     this.frameCount += 1;
   }
 
   setMode(mode: GameMode): GameMode {
-    if (mode === this.mode) return this.mode;
+    if (mode === this.mode) {
+      this.postFx.setMode(mode);
+      return this.mode;
+    }
     this.applyMode(mode);
     this.syncStaticVisibility();
+    // Loading straight into Night is not a swap; a mode change after the
+    // first presented frame is.
+    if (this.frameCount > 0) this.postFx.triggerAfterimage();
     // A mode swap is a discrete visual event; repaint before returning so the
     // canvas never shows the previous palette after the call.
-    this.three.render(this.scene, this.camera);
+    this.postFx.update(0);
+    this.paintFrame(0);
     return this.mode;
+  }
+
+  setPostFxEnabled(enabled: boolean): boolean {
+    const next = this.postFx.setEnabled(enabled);
+    this.postFx.update(0);
+    this.paintFrame(0);
+    return next;
+  }
+
+  setPostFx(enabled: boolean): boolean {
+    return this.setPostFxEnabled(enabled);
+  }
+
+  setPostFXEnabled(enabled: boolean): boolean {
+    return this.setPostFxEnabled(enabled);
+  }
+
+  togglePostFx(): boolean {
+    return this.setPostFxEnabled(!this.postFx.isEnabled());
+  }
+
+  /** Probe/test hook forwarded to the Post FX FPS monitor. */
+  debugForceFps(fps: number, seconds?: number): boolean {
+    return this.postFx.debugForceFps(fps, seconds);
+  }
+
+  forceFps(fps: number, seconds?: number): boolean {
+    return this.debugForceFps(fps, seconds);
+  }
+
+  simulateLowFps(fps: number, seconds?: number): boolean {
+    return this.debugForceFps(fps, seconds);
+  }
+
+  togglePostFX(): boolean {
+    return this.togglePostFx();
+  }
+
+  isPostFxEnabled(): boolean {
+    return this.postFx.isEnabled();
+  }
+
+  getPostFxState(): PostFxDebugState {
+    return this.postFx.getState(this.three.info.render.calls);
   }
 
   toggleMode(): GameMode {
@@ -411,6 +478,7 @@ export class Renderer {
         nodes,
         visible: this.trailMesh.visible,
       },
+      postFx: this.postFx.getState(info.calls),
     };
   }
 
@@ -424,6 +492,7 @@ export class Renderer {
     this.trailGeometry.dispose();
     this.trailMaterial.dispose();
     this.wisp.dispose();
+    this.postFx.dispose();
     this.three.dispose();
   }
 
@@ -445,6 +514,10 @@ export class Renderer {
     this.canvas.dataset.mode = mode;
     this.canvas.dataset.background = this.palette.background;
     this.canvas.style.background = this.palette.background;
+    // Post FX derives its Night-only effects from its own mode copy; keep
+    // it in step on every palette change, including state-driven swaps
+    // adopted in render(), or the Night shader pass never enables.
+    this.postFx?.setMode(mode);
     // Keep :root palette variables coherent even when the mode was flipped
     // by a direct renderer call rather than through the app shell.
     if (typeof document !== 'undefined') {
@@ -455,6 +528,22 @@ export class Renderer {
       rootStyle.setProperty('--accent', this.palette.accent);
       rootStyle.setProperty('--text', this.palette.text);
     }
+  }
+
+  /**
+   * Direct render calls (probes, tests) advance one fixed step so effect
+   * decay is deterministic; the animation loop passes the real frame delta.
+   */
+  private resolveFrameDelta(deltaSeconds?: number): number {
+    if (Number.isFinite(deltaSeconds) && (deltaSeconds as number) >= 0) {
+      return Math.min(deltaSeconds as number, 0.25);
+    }
+    return 1 / 60;
+  }
+
+  private paintFrame(deltaSeconds: number): void {
+    if (this.postFx.render(this.scene, this.camera, deltaSeconds)) return;
+    this.three.render(this.scene, this.camera);
   }
 
   private updateCamera(state: SimState): void {
