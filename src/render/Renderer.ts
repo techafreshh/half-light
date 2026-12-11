@@ -275,6 +275,10 @@ export class Renderer {
   setMode(mode: GameMode): void {
     if (mode === this.mode) return;
     this.applyMode(mode);
+    this.syncStaticVisibility();
+    // A mode swap is a discrete visual event; repaint before returning so the
+    // canvas never shows the previous palette after the call.
+    this.three.render(this.scene, this.camera);
   }
 
   getMode(): GameMode {
