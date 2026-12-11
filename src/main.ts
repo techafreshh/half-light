@@ -261,7 +261,7 @@ function syncModePresentation(mode: GameMode): void {
   rootStyle.setProperty('--ink', palette.text);
   rootStyle.setProperty('--coral', palette.accent);
   rootStyle.setProperty('--amber', palette.solidAlt);
-  rootStyle.setProperty('--mint', palette.solid);
+  rootStyle.setProperty('--mint', TRAIL_FRESH_COLOR);
   document.documentElement.style.colorScheme = mode === 'night' ? 'dark' : 'light';
   document.body.dataset.mode = mode;
   document.body.dataset.background = palette.background;
