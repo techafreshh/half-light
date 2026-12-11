@@ -164,13 +164,16 @@ export function overlaps(a: Aabb, b: Aabb): boolean {
 
 /**
  * Static geometry plus axis-separated AABB movement. Rewindable movers plug
- * their current rects into `activeSolids` each tick, so collision follows the
- * restored Night position instead of the definition's starting rect.
+ * their current rects into `activeSolids` each tick, and entity-owned dynamic
+ * solids such as crumbles contribute the rects the sim refreshes, so collision
+ * follows the restored Night state instead of the definition's starting rect.
  */
 export class World {
   readonly level: LevelDef;
   /** Runtime mover positions; Sim keeps this in step with `state.world.movers`. */
   movers: MoverState[];
+
+  private dynamicSolidsValue: SolidDef[] = [];
 
   constructor(level?: LevelInput) {
     if (level instanceof World) {
@@ -183,10 +186,32 @@ export class World {
       this.level = createFlatLevel();
     }
     this.movers = createMoverStates(this.level.movers);
+    // Crumbles start intact, so a bare World already collides with them;
+    // Sim refreshes these rects from snapshot state on every tick.
+    this.dynamicSolidsValue = this.intactCrumbleSolids();
+  }
+
+  private intactCrumbleSolids(): SolidDef[] {
+    return this.level.crumbles.map((def) => ({
+      x: finite(def.rect?.x, 0),
+      y: finite(def.rect?.y, 0),
+      width: finite(def.rect?.width, 0),
+      height: finite(def.rect?.height, 0),
+      mode: def.mode ?? 'both',
+    }));
   }
 
   get solids(): SolidDef[] {
     return this.level.solids;
+  }
+
+  /** Entity-owned solids (crumbles) the sim refreshes every tick. */
+  get dynamicSolids(): SolidDef[] {
+    return this.dynamicSolidsValue;
+  }
+
+  setDynamicSolids(solids: readonly SolidDef[]): void {
+    this.dynamicSolidsValue = solids.map((solid) => ({ ...solid }));
   }
 
   isActive(solid: Pick<SolidDef, 'mode'>, mode: GameMode): boolean {
@@ -200,6 +225,12 @@ export class World {
     return this.movers;
   }
 
+  /** Reset crumble solids to their intact level-start rects. */
+  resetCrumbles(): SolidDef[] {
+    this.dynamicSolidsValue = this.intactCrumbleSolids();
+    return this.dynamicSolidsValue;
+  }
+
   activeSolids(mode: GameMode = 'day'): SolidDef[] {
     const solids = this.level.solids.filter((solid) =>
       this.isActive(solid, mode),
@@ -209,6 +240,9 @@ export class World {
       const state = this.movers.find((mover) => mover.id === def.id);
       if (!state) continue;
       solids.push({ ...moverRect(def, state), mode: def.mode ?? 'both' });
+    }
+    for (const solid of this.dynamicSolidsValue) {
+      if (this.isActive(solid, mode)) solids.push(solid);
     }
     return solids;
   }

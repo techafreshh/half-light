@@ -4,6 +4,11 @@ import {
   isCheckpointActive,
   playerTouchesCheckpoint,
 } from '../entities/Checkpoint.ts';
+import {
+  crumbleSolids,
+  createCrumbleStates,
+  updateCrumbles,
+} from '../entities/Crumble.ts';
 import { enterGoal } from '../entities/Goal.ts';
 import { advanceMover, moverRect } from '../entities/Mover.ts';
 import {
@@ -219,6 +224,8 @@ export class Sim {
       state.mode,
     );
     state.world.movers = this.world.resetMovers();
+    state.world.crumbles = createCrumbleStates(this.world.level);
+    this.syncCrumbleSolids(state);
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
     this.rewindBuffer.record(state.world, 0);
@@ -278,6 +285,31 @@ export class Sim {
       );
       if (def) advanceMover(mover, def, 1);
     }
+  }
+
+  /**
+   * Refresh the World's entity-owned solids from the current snapshot slice.
+   * Called after Night restores a frame and after every Day crumble update, so
+   * collision reads exactly the entity state the snapshot records.
+   */
+  private syncCrumbleSolids(state: SimState = this.state): void {
+    this.world.setDynamicSolids(
+      crumbleSolids(state.world, this.world.level, state.mode),
+    );
+  }
+
+  private advanceCrumbles(): void {
+    // Day only, like projectiles: in Night the ring frame is the authority
+    // and stepping the restored clone would double-process the countdown.
+    // Direct entity callers without a ring still get the Night retrace from
+    // `stepCrumble` itself.
+    if (this.state.mode !== 'day') return;
+    updateCrumbles(
+      this.state.world,
+      this.world.level,
+      this.state.persistent.player,
+      this.state.mode,
+    );
   }
 
   /** Alias for call sites that speak of "the buffer" rather than the field. */
@@ -485,6 +517,11 @@ export class Sim {
     }
     this.applyMoverCarry(carryBefore);
 
+    // Crumbles simulate only in Day. Night collision reads the restored frame
+    // (synced just below), so the bridge reassembles backward frame by frame.
+    this.advanceCrumbles();
+    this.syncCrumbleSolids();
+
     // stepPlayer restores the pre-tick velocity on an accepted swap (unless a
     // jump fires), so the swap tick is exactly velocity-neutral.
     const result = stepPlayer(player, frame, this.world, {
@@ -643,6 +680,9 @@ export class Sim {
     this.state.world = cloneRewindableState(this.checkpointWorld);
     // Collision must follow the restored mover positions, not the pre-death ones.
     this.world.movers = this.state.world.movers;
+    // The respawned snapshot owns the crumbles again, so collision must read
+    // the restored integrity rather than the solids left over from the death.
+    this.syncCrumbleSolids();
     this.world.settlePlayer(player, this.state.mode);
     this.state.status = 'playing';
     this.deathFreezeRemaining = 0;
