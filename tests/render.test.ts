@@ -21,6 +21,7 @@ import {
   trailColorBanded,
   trailColorForAgeTicks,
   trailColorRgb,
+  trailSampleBucket,
 } from '../src/render/Palette.ts';
 import {
   computeCameraBounds,
@@ -123,6 +124,19 @@ test('night trail stamps stay above the buffer floor', () => {
     nightTrailStamp(anchor, Number.MAX_SAFE_INTEGER, maxAgeTicks) >=
       anchor - maxAgeTicks,
   );
+});
+
+test('trail sampling advances one bucket per period however frames fall', () => {
+  // The render loop runs at the display rate, so frames routinely straddle a
+  // sample period. Bucket sampling still records exactly one node per period
+  // instead of skipping periods and stretching the trail into dotted gaps.
+  const frames = [0, 2, 5, 7, 11, 13, 17, 23];
+  const buckets = frames.map(trailSampleBucket);
+  const recorded = buckets.filter((bucket, i) => i === 0 || bucket !== buckets[i - 1]);
+  assert.deepEqual(recorded, [0, 1, 2, 3]);
+  // A Night cursor retreats, so buckets step backwards and keep sampling.
+  assert.deepEqual([24, 23, 18, 17, 12, 11].map(trailSampleBucket), [4, 3, 3, 2, 2, 1]);
+  assert.equal(trailSampleBucket(Number.NaN), 0);
 });
 
 test('trail colours interpolate between mint, violet and red', () => {

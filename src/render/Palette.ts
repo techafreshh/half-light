@@ -83,6 +83,18 @@ export const TRAIL_MAX_AGE_SECONDS = 6;
 export const TRAIL_SAMPLE_TICKS = 6;
 
 /**
+ * History is sampled per tick bucket rather than on exact multiples of the
+ * sample period: rendering runs at the display rate, so a frame can land
+ * between two multiples and would otherwise record no node at all. The bucket
+ * advances exactly once per period however the frames fall, and steps in
+ * reverse while a Night cursor retreats.
+ */
+export function trailSampleBucket(tick: number): number {
+  const safeTick = Number.isFinite(tick) ? Math.floor(tick) : 0;
+  return Math.floor(safeTick / TRAIL_SAMPLE_TICKS);
+}
+
+/**
  * Night keeps recording while its read cursor retreats. Once the cursor
  * reaches the buffer floor it holds there, so a stamp must never fall below
  * the oldest retained history tick: trails stay visible and arrive at the

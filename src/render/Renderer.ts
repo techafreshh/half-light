@@ -17,10 +17,10 @@ import {
   PALETTES,
   TRAIL_FRESH_COLOR,
   TRAIL_MAX_AGE_SECONDS,
-  TRAIL_SAMPLE_TICKS,
   nightTrailStamp,
   trailColor,
   trailColorBanded,
+  trailSampleBucket,
 } from './Palette';
 import type { Palette } from './Palette';
 import {
@@ -143,13 +143,15 @@ export class Renderer {
   private height = 1;
   private pixelRatio = 1;
   private frameCount = 0;
-  private lastTrailTick = -1;
+  private lastTrailBucket = -1;
   private trailMode: GameMode = 'day';
   private nightAnchorTick = 0;
   private nightElapsedTicks = 0;
   private lastSeenTick: number | null = null;
   private playerNdc: NdcPoint = { x: 0, y: 0 };
   private lastState: SimState | null = null;
+  /** Last mode the SimState reported, used to edge-trigger palette swaps. */
+  private lastStateMode: GameMode | null = null;
 
   constructor(canvas: HTMLCanvasElement, options: RendererOptions = {}) {
     this.canvas = canvas;
@@ -220,7 +222,7 @@ export class Renderer {
     this.clearPool(this.projectileVisuals);
     this.clearPool(this.sparkVisuals);
     this.trailSeries.clear();
-    this.lastTrailTick = -1;
+    this.lastTrailBucket = -1;
     this.trailMode = this.mode;
     this.nightAnchorTick = 0;
     this.nightElapsedTicks = 0;
@@ -281,7 +283,13 @@ export class Renderer {
     if (!effective) return;
     state = effective;
     this.lastState = state;
-    if (state.mode !== this.mode) this.applyMode(state.mode);
+    // Adopt the palette only when the state's mode changes between renders.
+    // A direct setMode call then survives the next render without the
+    // renderer writing back into the SimState it was handed.
+    if (state.mode !== this.lastStateMode) {
+      this.lastStateMode = state.mode;
+      if (state.mode !== this.mode) this.applyMode(state.mode);
+    }
     this.syncStaticVisibility();
     this.recordTrail(state);
     this.updateDynamic(state);
@@ -421,9 +429,6 @@ export class Renderer {
 
   private applyMode(mode: GameMode): void {
     this.mode = mode;
-    // A direct setMode call presents a mode change that the next render must
-    // not undo by re-reading the previous SimState.
-    if (this.lastState) this.lastState.mode = mode;
     this.palette = PALETTES[mode];
     const background = new Color(this.palette.background);
     this.scene.background = background;
@@ -760,9 +765,10 @@ export class Renderer {
 
   private recordTrail(state: SimState): void {
     const { stamp, reference } = this.trailStamp(state);
-    if (state.tick === this.lastTrailTick) return;
-    this.lastTrailTick = state.tick;
-    if (state.tick % TRAIL_SAMPLE_TICKS !== 0) return;
+    // One node per sample period, however frames fall (see trailSampleBucket).
+    const bucket = trailSampleBucket(state.tick);
+    if (bucket === this.lastTrailBucket) return;
+    this.lastTrailBucket = bucket;
 
     const cutoff = reference - TRAIL_MAX_AGE_SECONDS * 60;
     for (const mover of state.world.movers) {
