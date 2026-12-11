@@ -130,6 +130,41 @@ test('progress falls back to whole-save keys and numeric shorthand', () => {
   assert.deepEqual(store.loadProgress(), { unlockedTo: 3, completed: [] });
 });
 
+test('slices nested in a whole-save record load when canonical keys are absent', () => {
+  const storage = createMemoryStorage();
+  const store = new SaveStore(storage);
+  storage.setItem(
+    'hl:v1:save',
+    JSON.stringify({
+      progress: { unlockedTo: 3, completed: ['level-01-swap'] },
+      sparks: { 'level-01-swap': 1 },
+      best: { 'level-01-swap': { timeMs: 42180, deaths: 4, assist: true } },
+      settings: { assist: true, ghost: false },
+    }),
+  );
+  assert.deepEqual(store.loadProgress(), {
+    unlockedTo: 3,
+    completed: ['level-01-swap'],
+  });
+  assert.deepEqual(store.loadSparks(), { 'level-01-swap': 1 });
+  assert.deepEqual(store.loadBest(), {
+    'level-01-swap': { timeMs: 42180, deaths: 4, assist: true },
+  });
+  assert.equal(store.loadSettings().assist, true);
+  assert.equal(store.loadSettings().ghost, false);
+
+  // Canonical keys win over the nested copies.
+  storage.setItem(SAVE_KEYS.sparks, JSON.stringify({ 'level-02-momentum': 3 }));
+  assert.deepEqual(store.loadSparks(), { 'level-02-momentum': 3 });
+
+  // A flat whole-save record is progress only, never spark/best data.
+  store.clearAll();
+  storage.setItem('hl:v1:state', JSON.stringify({ unlockedTo: 5 }));
+  assert.equal(store.loadProgress().unlockedTo, 5);
+  assert.deepEqual(store.loadSparks(), {});
+  assert.deepEqual(store.loadBest(), {});
+});
+
 test('a store binds to localStorage installed after construction', () => {
   const stub = createMemoryStorage();
   stub.setItem(

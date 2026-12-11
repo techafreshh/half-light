@@ -1220,7 +1220,20 @@ function boot(): void {
       setAssist: setAssistEnabled,
       toggleAssist: toggleAssistEnabled,
       showEpilogue(): void {
+        // The epilogue is only reachable through the complete card (see the
+        // transition graph), so route there instead of silently no-oping
+        // from title/grid/playing: this helper simulates the finale escape.
         populateEpilogue();
+        if (game.state === 'epilogue') return;
+        if (game.state === 'complete') {
+          game.showEpilogue();
+          return;
+        }
+        if (game.state === 'paused') game.resume();
+        if (game.state !== 'playing') {
+          startLevel(LEVEL_SLOTS.length - 1);
+        }
+        game.completeLevel();
         game.showEpilogue();
       },
       get state(): GameState | SimState {
