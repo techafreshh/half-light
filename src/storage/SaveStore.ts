@@ -317,14 +317,46 @@ export class SaveStore {
   }
 
   loadProgress(): ProgressState {
-    // Older/foreign writers may have used a whole-save key; accept them only
-    // when the canonical progress key is absent.
-    const raw =
-      this.read(SAVE_KEYS.progress) ??
-      this.read(`${SAVE_PREFIX}save`) ??
-      this.read(`${SAVE_PREFIX}state`) ??
-      this.read(`${SAVE_PREFIX}data`);
-    return normalizeProgress(raw);
+    return normalizeProgress(this.readSlice('progress'));
+  }
+
+  /**
+   * Reads one slice from its canonical key, falling back to the same slice
+   * nested inside a whole-save record written under a legacy/foreign key.
+   * Canonical keys always win; a flat whole-save record counts as progress
+   * only, never as another slice's data.
+   */
+  private readSlice(
+    slice: 'progress' | 'sparks' | 'best' | 'settings',
+  ): unknown {
+    const canonical = this.read(SAVE_KEYS[slice]);
+    if (canonical !== null) {
+      return isRecord(canonical) && slice in canonical
+        ? canonical[slice]
+        : canonical;
+    }
+    for (const key of [
+      `${SAVE_PREFIX}save`,
+      `${SAVE_PREFIX}state`,
+      `${SAVE_PREFIX}data`,
+    ]) {
+      const raw = this.read(key);
+      if (raw === null) continue;
+      if (isRecord(raw) && slice in raw) return raw[slice];
+      if (
+        slice === 'progress' &&
+        (typeof raw === 'number' ||
+          typeof raw === 'string' ||
+          (isRecord(raw) &&
+            ('unlockedTo' in raw ||
+              'unlockedLevel' in raw ||
+              'unlocked' in raw ||
+              'completed' in raw)))
+      ) {
+        return raw;
+      }
+    }
+    return null;
   }
 
   getProgress(): ProgressState {
@@ -340,7 +372,7 @@ export class SaveStore {
   }
 
   loadSparks(): SparksState {
-    return normalizeSparks(this.read(SAVE_KEYS.sparks));
+    return normalizeSparks(this.readSlice('sparks'));
   }
 
   saveSparks(sparks: SparksState): boolean {
@@ -348,7 +380,7 @@ export class SaveStore {
   }
 
   loadBest(): BestState {
-    return normalizeBest(this.read(SAVE_KEYS.best));
+    return normalizeBest(this.readSlice('best'));
   }
 
   saveBest(best: BestState): boolean {
@@ -364,7 +396,7 @@ export class SaveStore {
   }
 
   loadSettings(): SettingsState {
-    return normalizeSettings(this.read(SAVE_KEYS.settings));
+    return normalizeSettings(this.readSlice('settings'));
   }
 
   saveSettings(settings: Partial<SettingsState>): boolean {

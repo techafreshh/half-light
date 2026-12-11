@@ -37,8 +37,23 @@ import {
   type GameMode,
   type SimState,
 } from './sim/types';
-import { SaveStore } from './storage/SaveStore';
+import {
+  SaveStore,
+  type BestState,
+  type ProgressState,
+  type SaveData,
+  type SettingsState,
+} from './storage/SaveStore';
+import {
+  CompleteCard,
+  DEFAULT_COMPLETE_NARRATIVE,
+  narrativeAfterForLevel,
+  type CompleteCardView,
+} from './ui/CompleteCard';
+import { Epilogue, type EpilogueTotals } from './ui/Epilogue';
 import { Hud, type HudState } from './ui/Hud';
+import { LevelGrid, type LevelGridTile } from './ui/LevelGrid';
+import { Pause, type PauseState } from './ui/Pause';
 import { Title, type TitleAction } from './ui/Title';
 
 interface LevelSlot {
@@ -122,8 +137,6 @@ const PREVIEW_LEVEL: LevelDef = {
 const PREVIEW_RUN_SPEED = 5.5;
 const PREVIEW_JUMP_SPEED = 9;
 const PREVIEW_GRAVITY = 26;
-const DEFAULT_COMPLETE_NARRATIVE =
-  'The world catches up when you stop moving.';
 
 interface PreviewInput {
   /** Ticks a jump press stays buffered, so a tap shorter than a frame lands. */
@@ -332,10 +345,35 @@ interface HalfLightDebugApi {
   readonly keyboard: Keyboard;
   readonly title: Title;
   readonly hud: Hud;
+  readonly levelGrid: LevelGrid;
+  readonly pause: Pause;
+  readonly completeCard: CompleteCard;
+  readonly epilogue: Epilogue;
   readonly audio: AudioEngine;
   readonly audioEngine: AudioEngine;
   readonly levels: readonly LevelSlot[];
   readonly level: LevelDef;
+  readonly progress: ProgressState;
+  readonly settings: SettingsState;
+  readonly save: SaveData;
+  readonly gridTiles: readonly LevelGridTile[];
+  readonly pauseState: PauseState;
+  readonly completeCardView: CompleteCardView;
+  readonly epilogueTotals: EpilogueTotals;
+  renderGrid(): void;
+  getProgress(): ProgressState;
+  getSettings(): SettingsState;
+  getSave(): SaveData;
+  getBest(): BestState;
+  getGridTiles(): readonly LevelGridTile[];
+  getPauseState(): PauseState;
+  getCompleteCard(): CompleteCardView;
+  getEpilogueTotals(): EpilogueTotals;
+  setGhost(enabled: boolean): boolean;
+  toggleGhost(): boolean;
+  setAssist(enabled: boolean): boolean;
+  toggleAssist(): boolean;
+  showEpilogue(): void;
   /** Authored simulation currently on screen; null on shell/preview screens. */
   readonly sim: Sim | null;
   readonly activeSim: Sim | null;
@@ -475,6 +513,10 @@ function boot(): void {
     document.querySelectorAll<HTMLElement>('[data-screen]'),
   );
   const hud = new Hud();
+  const levelGrid = new LevelGrid({ root: gridElement });
+  const pause = new Pause();
+  const completeCard = new CompleteCard();
+  const epilogue = new Epilogue();
   const saveStore = new SaveStore();
   const audio = new AudioEngine({
     context: createWebAudioContext(),
@@ -494,9 +536,6 @@ function boot(): void {
   let activeDef: LevelDef | null = null;
   const currentSimState = (): SimState => activeSim?.state ?? simState;
   const hintElement = document.querySelector<HTMLElement>('#level-hint');
-  const completeStats = document.querySelector<HTMLElement>('#complete-stats');
-  const completeNarrative =
-    document.querySelector<HTMLElement>('#complete-narrative');
   const setHint = (text: string): void => {
     if (hintElement) hintElement.textContent = text;
   };
@@ -566,6 +605,41 @@ function boot(): void {
       canvas.dataset.postfxAuto = String(autoDisabled);
       canvas.dataset.postfxAvailable = String(fx?.isAvailable() ?? false);
     }
+    syncPauseUi();
+  }
+
+  function syncPauseUi(): PauseState {
+    const state = pause.update({
+      ghost: settings.ghost,
+      assist: settings.assist,
+      postFx: currentPostFxEnabled(),
+    });
+    app?.setAttribute('data-ghost', String(state.ghost));
+    app?.setAttribute('data-assist', String(state.assist));
+    return state;
+  }
+
+  function setGhostEnabled(enabled: boolean): boolean {
+    settings = { ...settings, ghost: Boolean(enabled) };
+    saveStore.saveSettings({ ghost: settings.ghost });
+    syncPauseUi();
+    return settings.ghost;
+  }
+
+  function toggleGhostEnabled(): boolean {
+    return setGhostEnabled(!settings.ghost);
+  }
+
+  function setAssistEnabled(enabled: boolean): boolean {
+    settings = { ...settings, assist: Boolean(enabled) };
+    saveStore.saveSettings({ assist: settings.assist });
+    syncPauseUi();
+    renderGrid();
+    return settings.assist;
+  }
+
+  function toggleAssistEnabled(): boolean {
+    return setAssistEnabled(!settings.assist);
   }
 
   function setPostFxEnabled(enabled: boolean): boolean {
@@ -630,6 +704,7 @@ function boot(): void {
   const title = new Title({
     onAction: (action: TitleAction) => {
       if (action === 'continue') {
+        progress = saveStore.loadProgress();
         startLevel(progress.unlockedTo - 1);
       } else {
         game.openGrid();
@@ -687,6 +762,8 @@ function boot(): void {
       populateCompleteCard();
       recordCompletion();
     }
+    if (state === 'epilogue') populateEpilogue();
+    if (state === 'grid') renderGrid();
     // The grid and title are shell surfaces: drop the level so their backdrop
     // and debug state come from the preview instead of a frozen run.
     if (state === 'grid' || state === 'title' || state === 'epilogue') {
@@ -695,23 +772,43 @@ function boot(): void {
   }
 
   function populateCompleteCard(): void {
-    if (!activeSim || !activeDef) return;
+    const slot = LEVEL_SLOTS[game.levelIndex];
+    if (!activeSim || !activeDef) {
+      // Shell-slot levels still get their card and locked line before their
+      // authored simulation lands, so the title -> epilogue flow is complete.
+      if (!slot) return;
+      const persistent = currentSimState().persistent;
+      completeCard.update({
+        timerTicks: persistent.timerTicks,
+        deaths: persistent.deaths,
+        sparks: persistent.collectedSparks.length,
+        sparkTotal: 3,
+        narrativeAfter: narrativeAfterForLevel(slot.id),
+        levelId: slot.id,
+        levelName: slot.name,
+      });
+      return;
+    }
     const persistent = activeSim.state.persistent;
-    const totalSeconds = Math.max(
-      0,
-      Math.floor(persistent.timerTicks / 60),
-    );
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = String(totalSeconds % 60).padStart(2, '0');
-    if (completeStats) {
-      completeStats.textContent =
-        `Time ${minutes}:${seconds} · Deaths ${persistent.deaths} · ` +
-        `Sparks ${persistent.collectedSparks.length}/${activeDef.sparks.length}`;
-    }
-    if (completeNarrative) {
-      completeNarrative.textContent =
-        activeDef.narrativeAfter ?? DEFAULT_COMPLETE_NARRATIVE;
-    }
+    completeCard.update({
+      timerTicks: persistent.timerTicks,
+      deaths: persistent.deaths,
+      sparks: persistent.collectedSparks.length,
+      sparkTotal: activeDef.sparks.length,
+      narrativeAfter: narrativeAfterForLevel(
+        activeDef.id,
+        activeDef.narrativeAfter,
+      ),
+      levelId: activeDef.id,
+      levelName: activeDef.name,
+    });
+  }
+
+  function populateEpilogue(): void {
+    epilogue.update({
+      best: saveStore.loadBest(),
+      sparks: saveStore.loadSparks(),
+    });
   }
 
   function exitActiveLevel(): void {
@@ -719,9 +816,7 @@ function boot(): void {
     activeSim = null;
     activeDef = null;
     setHint('');
-    if (completeNarrative) {
-      completeNarrative.textContent = DEFAULT_COMPLETE_NARRATIVE;
-    }
+    completeCard.reset(DEFAULT_COMPLETE_NARRATIVE);
     resetPreview('day');
   }
 
@@ -735,14 +830,23 @@ function boot(): void {
       LEVEL_SLOTS.length,
       Math.max(progress.unlockedTo, game.levelIndex + 2),
     );
-    if (
-      completed.length === progress.completed.length &&
-      unlockedTo === progress.unlockedTo
-    ) {
-      return;
-    }
     progress = { unlockedTo, completed };
     saveStore.saveProgress(progress);
+    // A PB is the level record the grid and epilogue totals read back. Keep
+    // the faster run only; the completion still grants its unlock either way.
+    if (activeSim) {
+      const persistent = activeSim.state.persistent;
+      const best = saveStore.loadBest();
+      const entry = {
+        timeMs: Math.max(0, Math.round((persistent.timerTicks / 60) * 1000)),
+        deaths: persistent.deaths,
+        assist: activeSim.assist,
+      };
+      if (!best[slot.id] || entry.timeMs < best[slot.id].timeMs) {
+        best[slot.id] = entry;
+        saveStore.saveBest(best);
+      }
+    }
     renderGrid();
   }
 
@@ -757,40 +861,28 @@ function boot(): void {
   }
 
   function seedSavedSparks(sim: Sim, level: LevelDef): void {
-    const mask = saveStore.loadSparks()[level.id] ?? 0;
+    const saved = saveStore.loadSparks();
+    const index = LEVEL_SLOTS.findIndex((slot) => slot.id === level.id);
+    const shortKey =
+      index >= 0 ? `level-${String(index + 1).padStart(2, '0')}` : null;
+    const mask =
+      saved[level.id] ??
+      (shortKey ? saved[shortKey] : undefined) ??
+      (index >= 0 ? saved[String(index + 1)] : undefined) ??
+      0;
     if (mask) applySparkMask(sim.state, mask, level.id);
   }
 
   function renderGrid(): void {
-    if (!gridElement) return;
-    const fragment = document.createDocumentFragment();
-    LEVEL_SLOTS.forEach((slot, index) => {
-      const locked = index + 1 > progress.unlockedTo;
-      const completed = progress.completed.includes(slot.id);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'level-tile';
-      button.dataset.gameAction = 'start-level';
-      button.dataset.levelIndex = String(index);
-      button.disabled = locked;
-      if (locked) button.setAttribute('aria-disabled', 'true');
-
-      const number = document.createElement('span');
-      number.className = 'level-tile-number';
-      number.textContent = `LEVEL ${String(index + 1).padStart(2, '0')}`;
-
-      const name = document.createElement('span');
-      name.className = 'level-tile-name';
-      name.textContent = slot.name;
-
-      const meta = document.createElement('span');
-      meta.className = 'level-tile-meta';
-      meta.textContent = locked ? 'Locked' : completed ? 'Completed' : 'Unlocked';
-
-      button.append(number, name, meta);
-      fragment.append(button);
+    // Re-read progress so a reload or an external save write is reflected the
+    // next time the grid is entered, not only on the boot frame.
+    progress = saveStore.loadProgress();
+    levelGrid.update({
+      progress,
+      sparks: saveStore.loadSparks(),
+      best: saveStore.loadBest(),
+      assist: settings.assist,
     });
-    gridElement.replaceChildren(fragment);
   }
 
   function resetCurrentLevel(): void {
@@ -831,10 +923,9 @@ function boot(): void {
       renderer?.setMode('day');
       setHint(entry.def.hints?.[0]?.text ?? '');
       syncModePresentation('day');
-      if (completeNarrative) {
-        completeNarrative.textContent =
-          entry.def.narrativeAfter ?? DEFAULT_COMPLETE_NARRATIVE;
-      }
+      completeCard.reset(
+        narrativeAfterForLevel(entry.def.id, entry.def.narrativeAfter),
+      );
     } else {
       setHint('');
       resetPreview('day');
@@ -850,6 +941,7 @@ function boot(): void {
   ): void {
     switch (action) {
       case 'continue':
+        progress = saveStore.loadProgress();
         startLevel(progress.unlockedTo - 1);
         break;
       case 'start-level': {
@@ -873,6 +965,14 @@ function boot(): void {
       case 'mute':
         audio.toggleMuted();
         updateAudioUi();
+        break;
+      case 'ghost':
+      case 'toggle-ghost':
+        toggleGhostEnabled();
+        break;
+      case 'assist':
+      case 'toggle-assist':
+        toggleAssistEnabled();
         break;
       case 'postfx':
       case 'post-fx':
@@ -1059,11 +1159,82 @@ function boot(): void {
       keyboard,
       title,
       hud,
+      levelGrid,
+      pause,
+      completeCard,
+      epilogue,
       audio,
       audioEngine: audio,
       levels: LEVEL_SLOTS,
       get level(): LevelDef {
         return activeDef ?? PREVIEW_LEVEL;
+      },
+      get progress(): ProgressState {
+        return saveStore.loadProgress();
+      },
+      get settings(): SettingsState {
+        return saveStore.loadSettings();
+      },
+      get save(): SaveData {
+        return saveStore.load();
+      },
+      get gridTiles(): readonly LevelGridTile[] {
+        return levelGrid.tiles.map((tile) => ({ ...tile }));
+      },
+      get pauseState(): PauseState {
+        return pause.getState();
+      },
+      get completeCardView(): CompleteCardView {
+        return { ...completeCard.view };
+      },
+      get epilogueTotals(): EpilogueTotals {
+        return epilogue.getTotals();
+      },
+      renderGrid,
+      getProgress(): ProgressState {
+        return saveStore.loadProgress();
+      },
+      getSettings(): SettingsState {
+        return saveStore.loadSettings();
+      },
+      getSave(): SaveData {
+        return saveStore.load();
+      },
+      getBest(): BestState {
+        return saveStore.loadBest();
+      },
+      getGridTiles(): readonly LevelGridTile[] {
+        return levelGrid.tiles.map((tile) => ({ ...tile }));
+      },
+      getPauseState(): PauseState {
+        return pause.getState();
+      },
+      getCompleteCard(): CompleteCardView {
+        return { ...completeCard.view };
+      },
+      getEpilogueTotals(): EpilogueTotals {
+        return epilogue.getTotals();
+      },
+      setGhost: setGhostEnabled,
+      toggleGhost: toggleGhostEnabled,
+      setAssist: setAssistEnabled,
+      toggleAssist: toggleAssistEnabled,
+      showEpilogue(): void {
+        // The epilogue is only reachable through the complete card (see the
+        // transition graph), so route there instead of silently no-oping
+        // from title/grid/playing: this helper simulates the finale escape.
+        populateEpilogue();
+        if (game.state === 'epilogue') return;
+        if (game.state === 'complete') {
+          game.showEpilogue();
+          return;
+        }
+        if (game.state === 'paused') game.resume();
+        if (game.state !== 'playing') {
+          startLevel(LEVEL_SLOTS.length - 1);
+        }
+        game.completeLevel();
+        game.showEpilogue();
       },
       get state(): GameState | SimState {
         return stateFocus === 'game' ? game.state : currentSimState();

@@ -302,6 +302,32 @@
         line-height: 1.15;
       }
 
+      .level-tile-sparks {
+        font-size: 0.72rem;
+        font-weight: 750;
+        letter-spacing: 0.04em;
+        color: var(--mint);
+      }
+
+      .level-tile-best,
+      .level-tile-deaths {
+        font-size: 0.66rem;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+        color: color-mix(in srgb, var(--ink) 66%, var(--cream));
+      }
+
+      .level-tile-assist {
+        padding: 0.08rem 0.4rem;
+        border: 1.5px solid var(--coral);
+        border-radius: 999px;
+        color: var(--coral);
+        font-size: 0.58rem;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
       .level-tile-meta {
         font-size: 0.66rem;
         letter-spacing: 0.05em;
@@ -461,6 +487,15 @@
         letter-spacing: -0.02em;
       }
 
+      .epilogue-totals {
+        margin: 0 0 0.4rem;
+        font-size: clamp(0.78rem, 1.3vw, 0.95rem);
+        font-weight: 750;
+        letter-spacing: 0.06em;
+        font-variant-numeric: tabular-nums;
+        color: color-mix(in srgb, var(--ink) 68%, var(--cream));
+      }
+
       .visually-hidden {
         position: absolute;
         width: 1px;
@@ -599,9 +634,28 @@
               <button type="button" class="button button-quiet" data-game-action="restart">Restart</button>
               <button
                 type="button"
+                class="button button-quiet"
+                data-game-action="ghost"
+                data-pause-action="ghost"
+                aria-pressed="true"
+              >
+                Ghost: On
+              </button>
+              <button
+                type="button"
+                class="button button-quiet"
+                data-game-action="assist"
+                data-pause-action="assist"
+                aria-pressed="false"
+              >
+                Assist: Off
+              </button>
+              <button
+                type="button"
                 id="post-fx-toggle"
                 class="button button-quiet"
                 data-game-action="postfx"
+                data-pause-action="postfx"
                 data-postfx-toggle="true"
                 aria-pressed="true"
               >
@@ -658,6 +712,7 @@
           aria-labelledby="epilogue-line"
           hidden
         >
+          <p id="epilogue-totals" class="epilogue-totals">Time 0:00 · Deaths 0 · Sparks 0/30</p>
           <p id="epilogue-line" class="epilogue-line">You were the last light of a small lamp. It's enough.</p>
           <div class="screen-actions">
             <button type="button" class="button" data-game-action="title">Play again</button>
