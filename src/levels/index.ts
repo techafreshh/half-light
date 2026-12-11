@@ -2,6 +2,7 @@ import type { LevelDef } from './types.ts';
 import { level01Swap } from './level-01-swap.ts';
 import { level02Momentum } from './level-02-momentum.ts';
 import { level03Elevator } from './level-03-elevator.ts';
+import { level04Stalker } from './level-04-stalker.ts';
 import { level05Bridge } from './level-05-bridge.ts';
 import { level06Cannon } from './level-06-cannon.ts';
 
@@ -17,6 +18,12 @@ export {
   LEVEL_03_ELEVATOR,
   LEVEL_03_THE_ELEVATOR,
 } from './level-03-elevator.ts';
+export {
+  level04Stalker,
+  level4Stalker,
+  LEVEL_04_STALKER,
+  LEVEL_04_THE_STALKER,
+} from './level-04-stalker.ts';
 export {
   level05Bridge,
   level5Bridge,
@@ -49,7 +56,7 @@ export const LEVEL_REGISTRY: readonly LevelEntry[] = [
   { level: 1, id: 'level-01-swap', name: 'Swap', def: level01Swap },
   { level: 2, id: 'level-02-momentum', name: 'Momentum', def: level02Momentum },
   { level: 3, id: 'level-03-the-elevator', name: 'The elevator', def: level03Elevator },
-  { level: 4, id: 'level-04-the-stalker', name: 'The stalker', def: null },
+  { level: 4, id: 'level-04-the-stalker', name: 'The stalker', def: level04Stalker },
   { level: 5, id: 'level-05-the-bridge', name: 'The bridge', def: level05Bridge },
   { level: 6, id: 'level-06-the-cannon', name: 'The cannon', def: level06Cannon },
   { level: 7, id: 'level-07-the-window', name: 'The window', def: null },

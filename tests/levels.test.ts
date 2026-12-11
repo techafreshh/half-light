@@ -7,6 +7,7 @@ import { moverRect } from '../src/entities/Mover.ts';
 import {
   LEVEL_01_SWAP,
   LEVEL_02_MOMENTUM,
+  LEVEL_04_STALKER,
   LEVEL_06_CANNON,
   LEVEL_COUNT,
   LEVEL_DEFS,
@@ -20,6 +21,8 @@ import {
   level01Swap,
   level2Momentum,
   level02Momentum,
+  level04Stalker,
+  level4Stalker,
   level06Cannon,
   level6Cannon,
   nextLevelId,
@@ -168,7 +171,7 @@ test('the level registry is ordered 1-10 with linear locks', () => {
   assert.equal(level1Swap, level01Swap);
   assert.equal(LEVEL_01_SWAP, level01Swap);
 
-  const authoredLevels = new Set([1, 2, 3, 5, 6]);
+  const authoredLevels = new Set([1, 2, 3, 4, 5, 6]);
   for (const entry of LEVEL_REGISTRY) {
     assert.equal(
       entry.def === null,
@@ -176,6 +179,10 @@ test('the level registry is ordered 1-10 with linear locks', () => {
       `${entry.id} authored state`,
     );
   }
+  assert.equal(getLevelDef(4), level04Stalker);
+  assert.equal(getLevelDef('level-04-the-stalker'), level04Stalker);
+  assert.equal(level4Stalker, level04Stalker);
+  assert.equal(LEVEL_04_STALKER, level04Stalker);
   assert.equal(getLevelDef(6), level06Cannon);
   assert.equal(getLevelDef('level-06-the-cannon'), level06Cannon);
   assert.equal(level6Cannon, level06Cannon);
