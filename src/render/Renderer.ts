@@ -256,6 +256,9 @@ export class Renderer {
     this.camera.top = this.framing.top;
     this.camera.bottom = this.framing.bottom;
     this.camera.updateProjectionMatrix();
+    // Re-anchor immediately: a resize call must frame the player before the
+    // next animation frame, not one render later.
+    if (this.lastState) this.updateCamera(this.lastState);
     this.three.setPixelRatio(this.pixelRatio);
     this.three.setSize(this.width, this.height, false);
   }
@@ -273,17 +276,35 @@ export class Renderer {
     this.frameCount += 1;
   }
 
-  setMode(mode: GameMode): void {
-    if (mode === this.mode) return;
+  setMode(mode: GameMode): GameMode {
+    if (mode === this.mode) return this.mode;
     this.applyMode(mode);
     this.syncStaticVisibility();
     // A mode swap is a discrete visual event; repaint before returning so the
     // canvas never shows the previous palette after the call.
     this.three.render(this.scene, this.camera);
+    return this.mode;
+  }
+
+  toggleMode(): GameMode {
+    return this.setMode(this.mode === 'day' ? 'night' : 'day');
   }
 
   getMode(): GameMode {
     return this.mode;
+  }
+
+  getPalette(): Palette {
+    return this.palette;
+  }
+
+  /** History-age colour used to build trail ribbons, exposed for callers. */
+  getTrailColor(ageSeconds: number): string {
+    return trailColor(ageSeconds);
+  }
+
+  getPlayerNdc(): NdcPoint {
+    return this.playerNdc;
   }
 
   /** Common WebGLRenderer surface for probes that reach for the raw renderer. */
@@ -379,6 +400,9 @@ export class Renderer {
 
   private applyMode(mode: GameMode): void {
     this.mode = mode;
+    // A direct setMode call presents a mode change that the next render must
+    // not undo by re-reading the previous SimState.
+    if (this.lastState) this.lastState.mode = mode;
     this.palette = PALETTES[mode];
     const background = new Color(this.palette.background);
     this.scene.background = background;
