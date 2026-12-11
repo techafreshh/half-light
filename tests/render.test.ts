@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Mesh, PlaneGeometry, type MeshBasicMaterial } from 'three';
 import {
   DAY,
@@ -33,6 +34,13 @@ import {
   normalizeSimState,
 } from '../src/render/normalize.ts';
 import { createInitialSimState } from '../src/sim/types.ts';
+
+test('the shipped shell boots on the canonical Day background', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('--bg: #faf3e3'));
+  assert.ok(html.includes('<meta name="theme-color" content="#FAF3E3" />'));
+  assert.ok(html.includes('background: var(--bg)'));
+});
 
 test('Day and Night backgrounds are the canonical sampled hexes', () => {
   assert.equal(DAY_PALETTE.background, '#FAF3E3');

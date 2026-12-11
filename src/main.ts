@@ -255,6 +255,13 @@ function syncModePresentation(mode: GameMode): void {
   rootStyle.setProperty('--background-color', palette.background);
   rootStyle.setProperty('--accent', palette.accent);
   rootStyle.setProperty('--text', palette.text);
+  // The DOM shell reads the short names too; invert it with the canvas so the
+  // title and HUD stay legible instead of sitting dark-on-dark in Night.
+  rootStyle.setProperty('--cream', palette.background);
+  rootStyle.setProperty('--ink', palette.text);
+  rootStyle.setProperty('--coral', palette.accent);
+  rootStyle.setProperty('--amber', palette.solidAlt);
+  rootStyle.setProperty('--mint', palette.solid);
   document.documentElement.style.colorScheme = mode === 'night' ? 'dark' : 'light';
   document.body.dataset.mode = mode;
   document.body.dataset.background = palette.background;
