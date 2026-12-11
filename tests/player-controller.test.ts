@@ -259,6 +259,32 @@ test('standalone Player preserves velocity on swap and honours cooldown', () => 
   assert.equal(player.mode, 'day');
 });
 
+test('standalone Player matches Sim for run distance and coyote jump', () => {
+  const flat = new World(createFlatLevel());
+  const runner = new Player({ x: 0, y: PLAYER_HEIGHT / 2, grounded: true });
+  const startX = runner.state.x;
+  for (let tick = 0; tick < 60; tick += 1) runner.tick({ move: 1 }, flat);
+  const displacement = runner.state.x - startX;
+  assert.ok(
+    displacement >= 8.5 && displacement <= 9.5,
+    `standalone displacement ${displacement} outside [8.5, 9.5]`,
+  );
+  assert.equal(runner.state.vx, RUN_SPEED);
+
+  const world = ledgeSim().world;
+  const jumper = new Player({ x: 3, y: PLAYER_HEIGHT / 2, grounded: true });
+  let guard = 0;
+  while (jumper.state.grounded && guard < 600) {
+    jumper.tick({ move: 1 }, world);
+    guard += 1;
+  }
+  assert.equal(jumper.state.grounded, false, 'player must leave the ledge');
+  for (let tick = 0; tick < 5; tick += 1) jumper.tick({}, world);
+  const events = jumper.tick({ jumpPressed: true, jumpHeld: true }, world);
+  assert.ok(events.includes('Jumped'));
+  assert.ok(jumper.state.vy > 0);
+});
+
 test('stepPlayer tolerates hand-built states missing tick counters', () => {
   const state = { x: 0, y: 5, vx: 3, vy: 4, grounded: false } as PlayerState;
   const result = stepPlayer(state, { swapPressed: true });
