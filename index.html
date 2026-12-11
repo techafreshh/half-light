@@ -8,6 +8,15 @@
     <style>
       :root {
         color-scheme: light;
+        --cream: #f7ecd2;
+        --coral: #ef7d65;
+        --amber: #f0b44e;
+        --ink: #22304a;
+        --mint: #9fe8cd;
+      }
+
+      * {
+        box-sizing: border-box;
       }
 
       html,
@@ -15,7 +24,13 @@
         height: 100%;
         margin: 0;
         overflow: hidden;
-        background: #f7ecd2;
+        background: var(--cream);
+        color: var(--ink);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+
+      [hidden] {
+        display: none !important;
       }
 
       #app {
@@ -28,11 +43,429 @@
         width: 100%;
         height: 100%;
       }
+
+      .ui {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .screen {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        padding: clamp(1.25rem, 4vw, 3.5rem);
+        text-align: center;
+      }
+
+      .title-screen {
+        justify-content: center;
+        padding-bottom: 12vh;
+      }
+
+      .title-kicker {
+        margin: 0;
+        font-size: clamp(0.7rem, 1.1vw, 0.82rem);
+        font-weight: 650;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--coral);
+      }
+
+      .title-logo {
+        margin: 0.15em 0 0.1em;
+        font-size: clamp(3.4rem, 11vw, 8.5rem);
+        line-height: 0.94;
+        font-weight: 800;
+        letter-spacing: -0.045em;
+        color: var(--ink);
+        text-wrap: balance;
+      }
+
+      .title-logo-i {
+        display: inline-block;
+        color: var(--coral);
+        transform-origin: 50% 80%;
+        transition:
+          opacity 90ms steps(1, end),
+          transform 90ms ease,
+          color 90ms steps(1, end);
+      }
+
+      .title-logo-i.is-flicker {
+        opacity: 0.22;
+        color: var(--amber);
+        transform: translateY(-0.035em) skewX(-9deg);
+      }
+
+      .title-pitch {
+        margin: 0.35rem 0 0;
+        max-width: 34ch;
+        font-size: clamp(1.05rem, 2.1vw, 1.45rem);
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .title-controls {
+        margin: 0.45rem 0 0;
+        max-width: 58ch;
+        font-size: clamp(0.72rem, 1.15vw, 0.86rem);
+        font-weight: 650;
+        letter-spacing: 0.065em;
+        color: color-mix(in srgb, var(--ink) 72%, var(--cream));
+        text-transform: uppercase;
+      }
+
+      .title-actions,
+      .screen-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0.7rem;
+        margin-top: 1.1rem;
+        pointer-events: auto;
+      }
+
+      .screen-actions.column {
+        flex-direction: column;
+        min-width: min(19rem, 72vw);
+      }
+
+      .screen-actions.column .button {
+        width: 100%;
+      }
+
+      .button {
+        appearance: none;
+        border: 2px solid var(--ink);
+        border-radius: 999px;
+        background: var(--ink);
+        color: var(--cream);
+        padding: 0.62rem 1.35rem;
+        font: inherit;
+        font-size: 0.95rem;
+        font-weight: 700;
+        letter-spacing: 0.025em;
+        cursor: pointer;
+        pointer-events: auto;
+        transition:
+          transform 120ms ease,
+          background-color 120ms ease,
+          color 120ms ease,
+          border-color 120ms ease;
+      }
+
+      .button:hover {
+        background: var(--coral);
+        border-color: var(--coral);
+        color: #fff9ef;
+        transform: translateY(-1px);
+      }
+
+      .button:active {
+        transform: translateY(1px);
+      }
+
+      .button:focus-visible {
+        outline: 3px solid var(--coral);
+        outline-offset: 3px;
+      }
+
+      .button:disabled {
+        cursor: not-allowed;
+        opacity: 0.38;
+        transform: none;
+        background: transparent;
+        color: var(--ink);
+      }
+
+      .button-quiet {
+        background: transparent;
+        color: var(--ink);
+      }
+
+      .button-quiet:hover {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--cream);
+      }
+
+      .grid-screen h2,
+      .result-screen h2,
+      .pause-panel h2 {
+        margin: 0;
+        font-size: clamp(1.8rem, 4vw, 3rem);
+        letter-spacing: -0.03em;
+      }
+
+      .screen-subtitle {
+        margin: 0;
+        color: color-mix(in srgb, var(--ink) 66%, var(--cream));
+        font-size: 0.92rem;
+      }
+
+      .level-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 0.6rem;
+        width: min(56rem, 90vw);
+        margin-top: 1rem;
+        pointer-events: auto;
+      }
+
+      .level-tile {
+        appearance: none;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.2rem;
+        min-height: 4.4rem;
+        padding: 0.6rem 0.75rem;
+        border: 2px solid color-mix(in srgb, var(--ink) 55%, var(--cream));
+        border-radius: 0.7rem;
+        background: color-mix(in srgb, var(--cream) 78%, #fff);
+        color: var(--ink);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition:
+          transform 120ms ease,
+          border-color 120ms ease,
+          background-color 120ms ease;
+      }
+
+      .level-tile:hover:not(:disabled) {
+        border-color: var(--coral);
+        background: #fff9ef;
+        transform: translateY(-2px);
+      }
+
+      .level-tile:focus-visible {
+        outline: 3px solid var(--coral);
+        outline-offset: 3px;
+      }
+
+      .level-tile:disabled {
+        cursor: not-allowed;
+        opacity: 0.4;
+      }
+
+      .level-tile-number {
+        font-size: 0.68rem;
+        font-weight: 750;
+        letter-spacing: 0.13em;
+        color: var(--coral);
+      }
+
+      .level-tile-name {
+        font-size: 0.92rem;
+        font-weight: 700;
+        line-height: 1.15;
+      }
+
+      .level-tile-meta {
+        font-size: 0.66rem;
+        letter-spacing: 0.05em;
+        color: color-mix(in srgb, var(--ink) 58%, var(--cream));
+      }
+
+      .hud {
+        position: absolute;
+        top: 1rem;
+        left: 50%;
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.35rem 0.45rem 0.35rem 0.8rem;
+        border: 1.5px solid color-mix(in srgb, var(--ink) 24%, transparent);
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--cream) 82%, transparent);
+        transform: translateX(-50%);
+        pointer-events: auto;
+        backdrop-filter: blur(6px);
+      }
+
+      .hud-status {
+        display: flex;
+        align-items: center;
+        gap: 0.42rem;
+        font-size: 0.72rem;
+        font-weight: 750;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      .hud-dot {
+        width: 0.5rem;
+        height: 0.5rem;
+        border-radius: 50%;
+        background: var(--mint);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 40%, transparent);
+      }
+
+      .hud-pause {
+        padding: 0.34rem 0.85rem;
+        font-size: 0.72rem;
+      }
+
+      .overlay {
+        background: color-mix(in srgb, var(--ink) 58%, transparent);
+        backdrop-filter: blur(3px);
+      }
+
+      .pause-panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.55rem;
+        width: min(25rem, 88vw);
+        padding: clamp(1.4rem, 4vw, 2.4rem);
+        border: 2px solid var(--ink);
+        border-radius: 1.1rem;
+        background: var(--cream);
+        box-shadow: 0.7rem 0.8rem 0 0 color-mix(in srgb, var(--ink) 22%, transparent);
+      }
+
+      .result-screen {
+        pointer-events: auto;
+      }
+
+      .epilogue-line {
+        max-width: 24ch;
+        margin: 0;
+        font-size: clamp(1.5rem, 3.6vw, 2.7rem);
+        font-weight: 700;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+      }
+
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (max-width: 760px) {
+        .level-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .button,
+        .level-tile,
+        .title-logo-i {
+          transition: none;
+        }
+      }
     </style>
   </head>
   <body>
-    <div id="app">
-      <canvas id="game" role="img" aria-label="Half-Light title screen"></canvas>
+    <div id="app" data-state="title">
+      <canvas id="game" role="img" aria-label="Half-Light"></canvas>
+
+      <main id="ui" class="ui">
+        <section
+          id="screen-title"
+          class="screen title-screen"
+          data-screen="title"
+          aria-labelledby="title-logo"
+        >
+          <p class="title-kicker">The last light of a small lamp</p>
+          <h1 id="title-logo" class="title-logo" aria-label="Half-Light">Half-Light</h1>
+          <p class="title-pitch">Day runs forward. Night runs backward.</p>
+          <p id="title-controls" class="title-controls">MOVE ←/→ or A/D · JUMP SPACE/↑ · SWAP SHIFT / X · PAUSE ESC · RESTART R</p>
+          <div class="title-actions">
+            <button type="button" class="button" data-title-action="continue">Continue</button>
+            <button type="button" class="button button-quiet" data-title-action="grid">Grid</button>
+          </div>
+        </section>
+
+        <section
+          id="screen-grid"
+          class="screen grid-screen"
+          data-screen="grid"
+          aria-labelledby="grid-heading"
+          hidden
+        >
+          <h2 id="grid-heading">Level grid</h2>
+          <p class="screen-subtitle">Ten levels. Three hidden sparks each.</p>
+          <div id="level-grid" class="level-grid" aria-label="Levels"></div>
+          <div class="screen-actions">
+            <button type="button" class="button button-quiet" data-game-action="title">Back to title</button>
+          </div>
+        </section>
+
+        <section id="screen-playing" class="hud" data-screen="playing" aria-label="Playing" hidden>
+          <div class="hud-status"><span class="hud-dot" aria-hidden="true"></span><span>Playing</span></div>
+          <button type="button" class="button hud-pause" data-game-action="pause">Pause</button>
+        </section>
+
+        <section
+          id="screen-pause"
+          class="screen overlay pause-screen"
+          data-screen="paused"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pause-heading"
+          hidden
+        >
+          <div class="pause-panel">
+            <p class="title-kicker">Half-Light</p>
+            <h2 id="pause-heading">Paused</h2>
+            <div class="screen-actions column">
+              <button type="button" class="button" data-game-action="resume">Resume</button>
+              <button type="button" class="button button-quiet" data-game-action="restart">Restart</button>
+              <button type="button" class="button button-quiet" data-game-action="quit">Quit to Grid</button>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="screen-complete"
+          class="screen result-screen"
+          data-screen="complete"
+          aria-labelledby="complete-heading"
+          hidden
+        >
+          <p class="title-kicker">Day runs forward</p>
+          <h2 id="complete-heading">Level complete</h2>
+          <p class="screen-subtitle">The world catches up when you stop moving.</p>
+          <div class="screen-actions">
+            <button type="button" class="button" data-game-action="next">Next</button>
+            <button type="button" class="button button-quiet" data-game-action="restart">Replay</button>
+            <button type="button" class="button button-quiet" data-game-action="quit">Grid</button>
+          </div>
+        </section>
+
+        <section
+          id="screen-epilogue"
+          class="screen result-screen"
+          data-screen="epilogue"
+          aria-labelledby="epilogue-line"
+          hidden
+        >
+          <p id="epilogue-line" class="epilogue-line">You were the last light of a small lamp. It's enough.</p>
+          <div class="screen-actions">
+            <button type="button" class="button" data-game-action="title">Play again</button>
+            <button type="button" class="button button-quiet" data-game-action="quit">Grid</button>
+          </div>
+        </section>
+
+        <pre id="game-debug" class="visually-hidden" aria-hidden="true"></pre>
+      </main>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
