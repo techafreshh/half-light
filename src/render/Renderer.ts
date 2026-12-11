@@ -18,6 +18,7 @@ import {
   TRAIL_FRESH_COLOR,
   TRAIL_MAX_AGE_SECONDS,
   TRAIL_SAMPLE_TICKS,
+  nightTrailStamp,
   trailColor,
   trailColorBanded,
 } from './Palette';
@@ -700,7 +701,7 @@ export class Renderer {
       }
       this.trailMode = 'night';
       return {
-        stamp: this.nightAnchorTick - this.nightElapsedTicks,
+        stamp: nightTrailStamp(this.nightAnchorTick, this.nightElapsedTicks),
         reference: this.nightAnchorTick,
       };
     }

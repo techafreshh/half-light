@@ -10,10 +10,12 @@ import {
   TRAIL_COLORS,
   TRAIL_FRESH_COLOR,
   TRAIL_HOT_SECONDS,
+  TRAIL_MAX_AGE_SECONDS,
   TRAIL_MID_COLOR,
   TRAIL_OLD_COLOR,
   getPalette,
   hexToRgb,
+  nightTrailStamp,
   trailColor,
   trailColorBanded,
   trailColorForAgeTicks,
@@ -77,6 +79,33 @@ test('rendered trail colours land on exact mint, violet and red bands', () => {
   // Between bands the rendered colour still follows the continuous ramp.
   assert.equal(trailColorBanded(1), trailColor(1));
   assert.equal(trailColorBanded(4.4), trailColor(4));
+});
+
+test('night trail stamps stay above the buffer floor', () => {
+  const anchor = 1000;
+  const maxAgeTicks = TRAIL_MAX_AGE_SECONDS * 60;
+  // Fresh night history starts at the write head.
+  assert.equal(nightTrailStamp(anchor, 0, maxAgeTicks), anchor);
+  // Five-second-old history is still exact red.
+  assert.equal(trailColorForAgeTicks(maxAgeTicks - 60), '#FF3B3B');
+  assert.equal(
+    nightTrailStamp(anchor, maxAgeTicks - 60, maxAgeTicks),
+    anchor + 60 - maxAgeTicks,
+  );
+  // Past the floor the cursor holds on the oldest retained tick instead of
+  // stamping below it, which would prune every trail instantly.
+  assert.equal(
+    nightTrailStamp(anchor, maxAgeTicks, maxAgeTicks),
+    anchor - maxAgeTicks + 1,
+  );
+  assert.equal(
+    nightTrailStamp(anchor, maxAgeTicks * 10, maxAgeTicks),
+    anchor - maxAgeTicks + 1,
+  );
+  assert.ok(
+    nightTrailStamp(anchor, Number.MAX_SAFE_INTEGER, maxAgeTicks) >=
+      anchor - maxAgeTicks,
+  );
 });
 
 test('trail colours interpolate between mint, violet and red', () => {

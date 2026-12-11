@@ -82,6 +82,22 @@ export const TRAIL_HOT_SECONDS = 5;
 export const TRAIL_MAX_AGE_SECONDS = 6;
 export const TRAIL_SAMPLE_TICKS = 6;
 
+/**
+ * Night keeps recording while its read cursor retreats. Once the cursor
+ * reaches the buffer floor it holds there, so a stamp must never fall below
+ * the oldest retained history tick: trails stay visible and arrive at the
+ * red warning instead of being pruned the moment the rewind runs out.
+ */
+export function nightTrailStamp(
+  anchorTick: number,
+  elapsedTicks: number,
+  maxAgeTicks: number = TRAIL_MAX_AGE_SECONDS * 60,
+): number {
+  const span = Math.max(1, Math.floor(maxAgeTicks));
+  const age = Math.min(Math.max(0, elapsedTicks), span - 1);
+  return anchorTick - age;
+}
+
 export interface Rgb {
   r: number;
   g: number;
