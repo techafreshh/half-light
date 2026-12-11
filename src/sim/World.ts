@@ -109,6 +109,8 @@ export function normalizeLevel(level?: Partial<LevelDef> | null): LevelDef {
     emitters: Array.isArray(input.emitters) ? [...input.emitters] : [],
     sparks: Array.isArray(input.sparks) ? [...input.sparks] : [],
     checkpoints: Array.isArray(input.checkpoints) ? [...input.checkpoints] : [],
+    ...(Array.isArray(input.hazards) ? { hazards: [...input.hazards] } : {}),
+    ...(Array.isArray(input.spikes) ? { spikes: [...input.spikes] } : {}),
     ...(input.hints ? { hints: [...input.hints] } : {}),
     ...(input.narrativeAfter ? { narrativeAfter: input.narrativeAfter } : {}),
   };
