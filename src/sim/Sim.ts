@@ -1,11 +1,7 @@
 import type { InputFrame } from '../input/InputFrame.ts';
 import type { LevelDef, SolidDef, Vec2 } from '../levels/types.ts';
 import type { SimEvent } from './events.ts';
-import {
-  SWAP_COOLDOWN_TICKS,
-  normalizeInput,
-  stepPlayer,
-} from './Player.ts';
+import { acceptSwap, normalizeInput, stepPlayer } from './Player.ts';
 import { World, type LevelInput } from './World.ts';
 import type { GameMode, PlayerState, SimState } from './types.ts';
 import {
@@ -210,16 +206,11 @@ export class Sim {
     const events: SimEvent[] = [];
     const wasGrounded = player.grounded;
 
-    if (player.swapCooldownTicks > 0) player.swapCooldownTicks -= 1;
-
-    let swapped = false;
-    if (frame.swapPressed && player.swapCooldownTicks === 0) {
-      const nextMode: GameMode =
-        this.state.mode === 'day' ? 'night' : 'day';
-      this.state.mode = nextMode;
-      player.swapCooldownTicks = SWAP_COOLDOWN_TICKS;
-      swapped = true;
-      events.push(nextMode === 'night' ? 'SwappedNight' : 'SwappedDay');
+    const decision = acceptSwap(player, this.state.mode, frame);
+    this.state.mode = decision.mode;
+    const swapped = decision.swapped;
+    if (swapped) {
+      events.push(decision.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
 
     // stepPlayer restores the pre-tick velocity on an accepted swap (unless a

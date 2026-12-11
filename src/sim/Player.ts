@@ -107,6 +107,26 @@ export function createPlayerState(
   return createInitialPlayerState(overrides);
 }
 
+/**
+ * One tick's swap bookkeeping: age the cooldown, then accept a fresh press.
+ * `Sim` and `Player` own the mode, so this returns the next mode instead of
+ * mutating one and reports the decision so `stepPlayer` never deducts the
+ * cooldown a second time.
+ */
+export function acceptSwap(
+  state: PlayerState,
+  mode: GameMode,
+  input: InputFrame | Partial<InputFrame> = {},
+): { mode: GameMode; swapped: boolean } {
+  if (state.swapCooldownTicks > 0) state.swapCooldownTicks -= 1;
+  const frame = normalizeInput(input);
+  if (!frame.swapPressed || state.swapCooldownTicks !== 0) {
+    return { mode, swapped: false };
+  }
+  state.swapCooldownTicks = SWAP_COOLDOWN_TICKS;
+  return { mode: mode === 'day' ? 'night' : 'day', swapped: true };
+}
+
 function approach(current: number, target: number, maxDelta: number): number {
   if (current < target) return Math.min(current + maxDelta, target);
   if (current > target) return Math.max(current - maxDelta, target);
@@ -385,17 +405,12 @@ export class Player {
     // Mirror Sim: accept the swap before collision so this tick already uses
     // the new layer's solids, and pass the decision so stepPlayer does not
     // deduct the cooldown twice.
-    let swapped = false;
-    if (this.state.swapCooldownTicks > 0) this.state.swapCooldownTicks -= 1;
-    if (frame.swapPressed && this.state.swapCooldownTicks === 0) {
-      this.mode = this.mode === 'day' ? 'night' : 'day';
-      this.state.swapCooldownTicks = SWAP_COOLDOWN_TICKS;
-      swapped = true;
-    }
+    const decision = acceptSwap(this.state, this.mode, frame);
+    this.mode = decision.mode;
 
     const result = stepPlayer(this.state, frame, resolved.world, {
       mode: this.mode,
-      swapAccepted: swapped,
+      swapAccepted: decision.swapped,
       dt: resolved.dt,
     });
     const events: SimEvent[] = [];

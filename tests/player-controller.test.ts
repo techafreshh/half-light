@@ -314,6 +314,20 @@ test('standalone Player collides in the layer it swapped into, like Sim', () => 
   assert.equal(player.vy, sim.player.vy);
 });
 
+test('Sim and standalone Player share the swap decision and cooldown', () => {
+  const sim = new Sim(createFlatLevel());
+  const player = new Player({ x: 0, y: PLAYER_HEIGHT / 2, grounded: true });
+  // Six presses: the first swaps, the next four are inside the cooldown, the
+  // sixth swaps back. Both paths must decide each tick identically.
+  for (let tick = 0; tick < 6; tick += 1) {
+    const input = { swapPressed: true };
+    assert.deepEqual(player.tick(input), sim.tick(input));
+    assert.equal(player.mode, sim.mode);
+    assert.equal(player.state.swapCooldownTicks, sim.player.swapCooldownTicks);
+  }
+  assert.equal(player.mode, 'day');
+});
+
 test('standalone Player matches Sim for run distance and coyote jump', () => {
   const flat = new World(createFlatLevel());
   const runner = new Player({ x: 0, y: PLAYER_HEIGHT / 2, grounded: true });
