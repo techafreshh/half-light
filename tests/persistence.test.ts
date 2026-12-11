@@ -242,5 +242,10 @@ test('HUD formats the level clock and deaths as tiny top-centre stats', () => {
   assert.ok(html.includes('data-hud="timer"'));
   assert.ok(html.includes('data-hud="deaths"'));
   assert.ok(html.includes('class="hud-stats"'));
+  assert.ok(html.includes('class="hud-left"'));
+  assert.ok(html.includes('class="hud-right"'));
   assert.ok(/\.hud\s*\{[^}]*top:\s*1rem;[^}]*left:\s*50%;/s.test(html));
+  // Timer/deaths own the centre column of the centred pill.
+  assert.ok(/grid-template-columns:\s*1fr auto 1fr/.test(html));
+  assert.ok(/\.hud-stats\s*\{[^}]*grid-column:\s*2;/s.test(html));
 });

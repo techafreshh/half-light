@@ -45,7 +45,13 @@ import {
   type NdcPoint,
 } from './framing';
 
-type ShapeKind = 'mover' | 'crumble' | 'enemy' | 'projectile' | 'spark';
+type ShapeKind =
+  | 'mover'
+  | 'crumble'
+  | 'enemy'
+  | 'projectile'
+  | 'spark'
+  | 'checkpoint';
 type SolidMode = 'day' | 'night' | 'both';
 type StaticRole = 'solid' | 'alt' | 'goal';
 
@@ -131,6 +137,7 @@ export class Renderer {
   private readonly enemyVisuals = new Map<string, ShapeHandle>();
   private readonly projectileVisuals = new Map<string, ShapeHandle>();
   private readonly sparkVisuals = new Map<string, ShapeHandle>();
+  private readonly checkpointVisuals = new Map<string, ShapeHandle>();
 
   private readonly trailSeries = new Map<string, TrailNode[]>();
   private readonly trailPositions = new Float32Array(MAX_TRAIL_VERTICES * 3);
@@ -204,7 +211,7 @@ export class Renderer {
 
     this.scene.add(this.staticGroup, this.dynamicGroup, this.trailMesh);
     this.wisp = new Wisp(this.palette);
-    this.wispGroup.add(this.wisp.group);
+    this.wispGroup.add(this.wisp.group, this.wisp.burstGroup);
     this.scene.add(this.wispGroup);
     this.postFx = new PostFx(this.three, this.scene, this.camera, {
       initialEnabled: options.postFx !== false,
@@ -229,6 +236,7 @@ export class Renderer {
     this.clearPool(this.enemyVisuals);
     this.clearPool(this.projectileVisuals);
     this.clearPool(this.sparkVisuals);
+    this.clearPool(this.checkpointVisuals);
     this.trailSeries.clear();
     this.lastTrailBucket = -1;
     this.trailMode = this.mode;
@@ -511,6 +519,7 @@ export class Renderer {
     this.refreshPool(this.enemyVisuals, 'enemy');
     this.refreshPool(this.projectileVisuals, 'projectile');
     this.refreshPool(this.sparkVisuals, 'spark');
+    this.refreshPool(this.checkpointVisuals, 'checkpoint');
     this.canvas.dataset.mode = mode;
     this.canvas.dataset.background = this.palette.background;
     this.canvas.style.background = this.palette.background;
@@ -590,7 +599,7 @@ export class Renderer {
     outlineWidth: number;
   } {
     const fill =
-      kind === 'spark'
+      kind === 'spark' || kind === 'checkpoint'
         ? TRAIL_FRESH_COLOR
         : kind === 'enemy' || kind === 'mover'
           ? this.palette.solidAlt
@@ -617,6 +626,8 @@ export class Renderer {
         return createOutlinedCircle(width / 2, style, 16);
       case 'spark':
         return createOutlinedStar(width, height, style);
+      case 'checkpoint':
+        return createOutlinedDiamond(width, height, style);
       case 'mover':
       case 'crumble':
         return createOutlinedRect(width, height, style);
@@ -672,6 +683,7 @@ export class Renderer {
     this.updateEnemies(state);
     this.updateProjectiles(state);
     this.updateSparks(state);
+    this.updateCheckpoints(state);
   }
 
   private updateMovers(state: SimState): void {
@@ -784,6 +796,40 @@ export class Renderer {
       active.add(key);
     });
     this.hideInactive(this.sparkVisuals, active);
+  }
+
+  private updateCheckpoints(state: SimState): void {
+    const active = new Set<string>();
+    const checkpoints = this.level?.checkpoints ?? [];
+    checkpoints.forEach((checkpoint, index) => {
+      const key = `checkpoint-${index}`;
+      const handle = this.ensureVisual(
+        this.checkpointVisuals,
+        key,
+        'checkpoint',
+        0.5,
+        0.75,
+      );
+      const reached = this.isCheckpointActive(state, index);
+      handle.object.position.set(checkpoint.x, checkpoint.y, 0.3);
+      // Lit once touched; a dim marker otherwise, so the next respawn point
+      // is readable at a glance without drawing over the wisp above it.
+      handle.setOpacity(reached ? 1 : 0.35);
+      handle.object.scale.setScalar(reached ? 1.15 : 1);
+      handle.object.visible = true;
+      active.add(key);
+    });
+    this.hideInactive(this.checkpointVisuals, active);
+  }
+
+  private isCheckpointActive(state: SimState, index: number): boolean {
+    const activated = state.persistent.activatedCheckpoints;
+    const levelId = this.level?.id ?? 'level';
+    return (
+      activated.includes(String(index)) ||
+      activated.includes(`checkpoint-${index}`) ||
+      activated.includes(`${levelId}:checkpoint-${index}`)
+    );
   }
 
   /** Projectiles are fired by emitters; ids either match or extend the emitter id. */

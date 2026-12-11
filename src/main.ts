@@ -902,6 +902,8 @@ function boot(): void {
 
   function updateDebug(sample: KeyboardSample): void {
     const audioState = audio.debugState();
+    const simSnapshot = currentSimState();
+    const persistent = simSnapshot.persistent;
     const debugElement = document.querySelector<HTMLElement>('#game-debug');
     if (debugElement) {
       // Keep the whole capped history so a one-tick tap (e.g. a quick
@@ -913,7 +915,25 @@ function boot(): void {
         pausePressed: sample.pausePressed,
         restartPressed: sample.restartPressed,
         recentFrames: history,
-        mode: currentSimState().mode,
+        mode: simSnapshot.mode,
+        status: simSnapshot.status,
+        simTick: simSnapshot.tick,
+        player: { ...persistent.player },
+        deaths: persistent.deaths,
+        timerTicks: persistent.timerTicks,
+        timer: hud.state.timer,
+        collectedSparks: [...persistent.collectedSparks],
+        sparkMask: activeSim?.sparkMask ?? 0,
+        openedDoors: [...persistent.openedDoors],
+        activatedCheckpoints: [...persistent.activatedCheckpoints],
+        respawn: activeSim?.respawnPosition ?? null,
+        persistent: {
+          deaths: persistent.deaths,
+          timerTicks: persistent.timerTicks,
+          collectedSparks: [...persistent.collectedSparks],
+          openedDoors: [...persistent.openedDoors],
+          activatedCheckpoints: [...persistent.activatedCheckpoints],
+        },
         background: background(),
         webgl: renderer !== null,
         postFx: renderer?.postFx.getState() ?? null,
@@ -926,6 +946,10 @@ function boot(): void {
     app?.setAttribute('data-jump-pressed', String(sample.frame.jumpPressed));
     app?.setAttribute('data-jump-held', String(sample.frame.jumpHeld));
     app?.setAttribute('data-swap-pressed', String(sample.frame.swapPressed));
+    app?.setAttribute('data-sim-status', simSnapshot.status);
+    app?.setAttribute('data-deaths', String(persistent.deaths));
+    app?.setAttribute('data-timer-ticks', String(persistent.timerTicks));
+    app?.setAttribute('data-spark-mask', String(activeSim?.sparkMask ?? 0));
     app?.setAttribute('data-audio-mode', audioState.mode);
     app?.setAttribute('data-audio-muted', String(audioState.muted));
     app?.setAttribute('data-audio-volume', String(audioState.volume));
