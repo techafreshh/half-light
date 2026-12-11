@@ -160,6 +160,14 @@ export class Sim {
     return this.state.persistent.player;
   }
 
+  getPlayerState(): PlayerState {
+    return this.state.persistent.player;
+  }
+
+  setPlayerState(overrides: Partial<PlayerState>): PlayerState {
+    return this.setPlayer(overrides);
+  }
+
   getState(): SimState {
     return this.state;
   }

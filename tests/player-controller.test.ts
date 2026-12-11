@@ -362,6 +362,53 @@ test('Sim accepts flat player fields on its options object', () => {
   assert.equal(sim.player.vy, 4);
 });
 
+test('stepPlayer and Player accept a plain level def as the world', () => {
+  const level = createFlatLevel({ width: 20, spawn: { x: 0, y: PLAYER_HEIGHT / 2 } });
+  // Floor ends at x = 5 so the player can walk off a real ledge.
+  const ledge = { ...level, solids: [{ x: -10, y: -1, width: 15, height: 1, mode: 'both' as const }] };
+
+  const state = { x: 0, y: PLAYER_HEIGHT / 2, vx: 0, vy: 0, grounded: true } as PlayerState;
+  const startX = state.x;
+  for (let tick = 0; tick < 60; tick += 1) stepPlayer(state, { move: 1 }, ledge);
+  assert.ok(state.x - startX >= 8.5 && state.x - startX <= 9.5);
+
+  const jitter = new Player({ x: 3, y: PLAYER_HEIGHT / 2, grounded: true }, ledge);
+  let guard = 0;
+  while (jitter.state.grounded && guard < 600) {
+    jitter.tick({ move: 1 });
+    guard += 1;
+  }
+  assert.equal(jitter.state.grounded, false, 'player must leave the ledge');
+  for (let tick = 0; tick < 5; tick += 1) jitter.tick({ move: 1 });
+  const events = jitter.tick({ jumpPressed: true, jumpHeld: true });
+  assert.ok(events.includes('Jumped'));
+  assert.ok(jitter.state.vy > 0);
+});
+
+test('Player delegates its body fields to the wrapped state', () => {
+  const player = new Player({ x: 1, y: 2, vx: 3, vy: 4, grounded: false });
+  assert.equal(player.x, 1);
+  assert.equal(player.vy, 4);
+  player.x = 0;
+  player.y = 5;
+  player.vx = 3;
+  player.vy = 4;
+  const events = player.tick({ swapPressed: true });
+  assert.ok(events.includes('SwappedNight'));
+  assert.equal(player.vx, 3);
+  assert.equal(player.vy, 4);
+  assert.equal(player.state.x, player.x);
+});
+
+test('Sim exposes getPlayerState/setPlayerState aliases', () => {
+  const sim = new Sim(createFlatLevel());
+  sim.setPlayerState({ x: 0, y: 5, vx: 3, vy: 4, grounded: false });
+  assert.equal(sim.getPlayerState(), sim.getPlayer());
+  assert.ok(sim.tick({ swapPressed: true }).includes('SwappedNight'));
+  assert.equal(sim.player.vx, 3);
+  assert.equal(sim.player.vy, 4);
+});
+
 test('sim files never call Math.random', () => {
   for (const file of ['Sim.ts', 'Player.ts', 'World.ts']) {
     const source = readFileSync(

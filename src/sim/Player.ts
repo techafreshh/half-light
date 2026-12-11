@@ -1,4 +1,5 @@
 import type { InputFrame, MoveAxis } from '../input/InputFrame.ts';
+import type { LevelDef, SolidDef } from '../levels/types.ts';
 import type { SimEvent } from './events.ts';
 import type { GameMode, PlayerState } from './types.ts';
 import { createInitialPlayerState } from './types.ts';
@@ -54,7 +55,7 @@ export interface PlayerTickResult {
 }
 
 export interface PlayerStepOptions {
-  world?: World;
+  world?: World | Partial<LevelDef> | readonly SolidDef[];
   mode?: GameMode;
   dt?: number;
   /**
@@ -112,8 +113,26 @@ function approach(current: number, target: number, maxDelta: number): number {
   return target;
 }
 
+/** Accept a World, a plain LevelDef, a solids array, or nothing. */
+function toWorld(value: unknown): World | undefined {
+  if (value instanceof World) return value;
+  if (Array.isArray(value)) return new World(value as readonly SolidDef[]);
+  if (value && typeof value === 'object' && 'solids' in value) {
+    return new World(value as Partial<LevelDef>);
+  }
+  return undefined;
+}
+
+type WorldArg =
+  | World
+  | PlayerStepOptions
+  | GameMode
+  | number
+  | Partial<LevelDef>
+  | readonly SolidDef[];
+
 function resolveStepWorld(
-  worldOrOptions?: World | PlayerStepOptions | GameMode | number,
+  worldOrOptions?: WorldArg,
   modeOrDt?: GameMode | number | PlayerStepOptions,
   maybeDt?: number,
 ): { world: World; mode: GameMode; dt: number; swapAccepted?: boolean } {
@@ -122,7 +141,17 @@ function resolveStepWorld(
   let dt = SIM_TICK_SECONDS;
   let swapAccepted: boolean | undefined;
 
-  if (worldOrOptions instanceof World) {
+  if (Array.isArray(worldOrOptions)) {
+    world = new World(worldOrOptions);
+    if (typeof modeOrDt === 'string') mode = modeOrDt;
+    else if (typeof modeOrDt === 'number') dt = modeOrDt;
+    else if (modeOrDt && typeof modeOrDt === 'object') {
+      mode = modeOrDt.mode ?? mode;
+      dt = modeOrDt.dt ?? dt;
+      swapAccepted = modeOrDt.swapAccepted;
+    }
+    if (typeof maybeDt === 'number') dt = maybeDt;
+  } else if (worldOrOptions instanceof World) {
     world = worldOrOptions;
     if (typeof modeOrDt === 'string') mode = modeOrDt;
     else if (typeof modeOrDt === 'number') dt = modeOrDt;
@@ -141,10 +170,13 @@ function resolveStepWorld(
     if (typeof modeOrDt === 'string') mode = modeOrDt;
     else if (modeOrDt && typeof modeOrDt === 'object') swapAccepted = modeOrDt.swapAccepted;
   } else if (worldOrOptions && typeof worldOrOptions === 'object') {
-    world = worldOrOptions.world;
-    mode = worldOrOptions.mode ?? 'day';
-    dt = worldOrOptions.dt ?? SIM_TICK_SECONDS;
-    swapAccepted = worldOrOptions.swapAccepted;
+    // Either a PlayerStepOptions wrapper or a plain LevelDef passed directly.
+    world =
+      toWorld((worldOrOptions as PlayerStepOptions).world) ??
+      toWorld(worldOrOptions);
+    mode = (worldOrOptions as PlayerStepOptions).mode ?? 'day';
+    dt = (worldOrOptions as PlayerStepOptions).dt ?? SIM_TICK_SECONDS;
+    swapAccepted = (worldOrOptions as PlayerStepOptions).swapAccepted;
   }
 
   return {
@@ -166,7 +198,7 @@ function finiteOr(value: unknown, fallback: number): number {
 export function stepPlayer(
   state: PlayerState,
   input: InputFrame | Partial<InputFrame> = {},
-  worldOrOptions?: World | PlayerStepOptions | GameMode | number,
+  worldOrOptions?: WorldArg,
   modeOrDt?: GameMode | number | PlayerStepOptions,
   maybeDt?: number,
 ): PlayerTickResult {
@@ -302,21 +334,48 @@ export function stepPlayer(
 export class Player {
   readonly state: PlayerState;
   mode: GameMode = 'day';
+  private readonly defaultWorld?: World;
 
-  constructor(state: Partial<PlayerState> | PlayerState = {}) {
+  constructor(
+    state: Partial<PlayerState> | PlayerState = {},
+    worldOrOptions?: WorldArg,
+  ) {
     this.state = createInitialPlayerState(state);
+    if (typeof worldOrOptions === 'string') {
+      this.mode = worldOrOptions;
+    } else if (worldOrOptions && typeof worldOrOptions === 'object') {
+      this.defaultWorld =
+        toWorld((worldOrOptions as PlayerStepOptions).world) ??
+        toWorld(worldOrOptions);
+      const mode = (worldOrOptions as PlayerStepOptions).mode;
+      if (mode) this.mode = mode;
+    }
   }
+
+  // Field delegates so probes can read/write the wrapped state directly.
+  get x(): number { return this.state.x; }
+  set x(value: number) { this.state.x = value; }
+  get y(): number { return this.state.y; }
+  set y(value: number) { this.state.y = value; }
+  get vx(): number { return this.state.vx; }
+  set vx(value: number) { this.state.vx = value; }
+  get vy(): number { return this.state.vy; }
+  set vy(value: number) { this.state.vy = value; }
+  get grounded(): boolean { return this.state.grounded; }
+  set grounded(value: boolean) { this.state.grounded = value; }
+  get facing(): -1 | 1 { return this.state.facing; }
+  set facing(value: -1 | 1) { this.state.facing = value; }
 
   tick(
     input: InputFrame | Partial<InputFrame> = {},
-    worldOrOptions?: World | PlayerStepOptions | GameMode | number,
+    worldOrOptions?: WorldArg,
     modeOrDt?: GameMode | number | PlayerStepOptions,
     maybeDt?: number,
   ): SimEvent[] {
     const result = stepPlayer(
       this.state,
       input,
-      worldOrOptions,
+      worldOrOptions ?? this.defaultWorld,
       modeOrDt,
       maybeDt,
     );
@@ -332,7 +391,7 @@ export class Player {
 
   step(
     input: InputFrame | Partial<InputFrame> = {},
-    worldOrOptions?: World | PlayerStepOptions | GameMode | number,
+    worldOrOptions?: WorldArg,
     modeOrDt?: GameMode | number | PlayerStepOptions,
     maybeDt?: number,
   ): SimEvent[] {
