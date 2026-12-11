@@ -5,6 +5,7 @@ import {
   playerTouchesCheckpoint,
 } from '../entities/Checkpoint.ts';
 import { enterGoal } from '../entities/Goal.ts';
+import { advanceMover, moverRect } from '../entities/Mover.ts';
 import {
   collectSpark,
   isSparkCollected,
@@ -25,7 +26,14 @@ import {
   RewindBuffer,
   cloneRewindableState,
 } from './RewindBuffer.ts';
-import { World, overlaps, playerAabb, type LevelInput } from './World.ts';
+import {
+  PLAYER_HEIGHT,
+  PLAYER_WIDTH,
+  World,
+  overlaps,
+  playerAabb,
+  type LevelInput,
+} from './World.ts';
 import type {
   GameMode,
   PlayerState,
@@ -210,6 +218,7 @@ export class Sim {
       this.world.level,
       state.mode,
     );
+    state.world.movers = this.world.resetMovers();
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
     this.rewindBuffer.record(state.world, 0);
@@ -218,6 +227,57 @@ export class Sim {
     this.checkpointMode = state.mode;
     this.deathFreezeRemaining = 0;
     return state;
+  }
+
+  /**
+   * Snapshot mover positions plus whether the player stands on each mover
+   * before this tick advances (Day) or restores (Night) them, so the carry
+   * delta can be applied afterwards.
+   */
+  private captureMoverCarry(mode: GameMode) {
+    const player = this.state.persistent.player;
+    const bottom = player.y - PLAYER_HEIGHT / 2;
+    const before = new Map<string, { x: number; y: number; standing: boolean }>();
+    for (const mover of this.state.world.movers) {
+      const def = this.world.level.movers.find(
+        (candidate) => candidate.id === mover.id,
+      );
+      let standing = false;
+      if (def && player.grounded && this.world.isActive(def, mode)) {
+        const rect = moverRect(def, mover);
+        const top = rect.y + rect.height;
+        standing =
+          Math.abs(bottom - top) <= 0.06 &&
+          player.x + PLAYER_WIDTH / 2 > rect.x &&
+          player.x - PLAYER_WIDTH / 2 < rect.x + rect.width;
+      }
+      before.set(mover.id, { x: mover.x, y: mover.y, standing });
+    }
+    return before;
+  }
+
+  /** A rider moves with its mover, in either direction of travel. */
+  private applyMoverCarry(
+    before: ReturnType<Sim['captureMoverCarry']>,
+  ): void {
+    const player = this.state.persistent.player;
+    for (const mover of this.state.world.movers) {
+      const prior = before.get(mover.id);
+      if (!prior?.standing) continue;
+      player.x += mover.x - prior.x;
+      player.y += mover.y - prior.y;
+      return;
+    }
+  }
+
+  /** Day advances every mover one fixed tick before the player is resolved. */
+  private advanceMovers(): void {
+    for (const mover of this.state.world.movers) {
+      const def = this.world.level.movers.find(
+        (candidate) => candidate.id === mover.id,
+      );
+      if (def) advanceMover(mover, def, 1);
+    }
   }
 
   /** Alias for call sites that speak of "the buffer" rather than the field. */
@@ -407,11 +467,19 @@ export class Sim {
       events.push(decision.mode === 'night' ? 'SwappedNight' : 'SwappedDay');
     }
 
+    const carryBefore = this.captureMoverCarry(this.state.mode);
+
     // Night restores the world from the ring while the player keeps moving
     // forward; the player and persistent progress are never rewound.
     if (this.state.mode === 'night' && this.rewindBuffer.size > 0) {
       this.state.world = this.rewindBuffer.stepBack();
+      // Collision follows the restored mover positions, not the abandoned Day
+      // branch that was live before this tick.
+      this.world.movers = this.state.world.movers;
+    } else {
+      this.advanceMovers();
     }
+    this.applyMoverCarry(carryBefore);
 
     // stepPlayer restores the pre-tick velocity on an accepted swap (unless a
     // jump fires), so the swap tick is exactly velocity-neutral.
@@ -569,6 +637,8 @@ export class Sim {
     player.swapCooldownTicks = 0;
     this.state.mode = this.checkpointMode;
     this.state.world = cloneRewindableState(this.checkpointWorld);
+    // Collision must follow the restored mover positions, not the pre-death ones.
+    this.world.movers = this.state.world.movers;
     this.world.settlePlayer(player, this.state.mode);
     this.state.status = 'playing';
     this.deathFreezeRemaining = 0;

@@ -21,6 +21,8 @@ export interface MoverState {
   id: string;
   x: number;
   y: number;
+  /** Position in the mover's waypoint cycle, in fixed ticks. */
+  phaseTicks?: number;
 }
 
 export interface CrumbleState {
