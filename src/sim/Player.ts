@@ -257,9 +257,15 @@ export function stepPlayer(
     state.vy = preTickVy;
   }
 
+  // The leaving tick starts a full coyote window; a jump-only departure does
+  // not, otherwise the jump's cleared coyote would re-arm as a double jump.
   if (state.grounded) state.coyoteTicks = COYOTE_TICKS;
+  else if (wasGrounded && !jumped) state.coyoteTicks = COYOTE_TICKS;
   else if (state.coyoteTicks > 0) state.coyoteTicks -= 1;
-  if (state.jumpBufferTicks > 0) state.jumpBufferTicks -= 1;
+  // A press keeps its whole buffer for the following JUMP_BUFFER_TICKS ticks.
+  if (state.jumpBufferTicks > 0 && !frame.jumpPressed) {
+    state.jumpBufferTicks -= 1;
+  }
 
   return {
     jumped,

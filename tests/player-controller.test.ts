@@ -86,7 +86,7 @@ test('a held jump reaches the 3.2 tile apex; release cuts it short', () => {
 test('coyote time accepts a jump 5 ticks after leaving a ledge', () => {
   const sim = ledgeSim();
   walkOffLedge(sim);
-  for (let tick = 0; tick < 4; tick += 1) sim.tick({});
+  for (let tick = 0; tick < 5; tick += 1) sim.tick({});
   const events = sim.tick({ jumpPressed: true, jumpHeld: true });
   assert.ok(events.includes('Jumped'));
   assert.ok(sim.player.vy > 0);
@@ -96,10 +96,21 @@ test('coyote time accepts a jump 5 ticks after leaving a ledge', () => {
 test('coyote time expires after the 6-tick window', () => {
   const sim = ledgeSim();
   walkOffLedge(sim);
-  for (let tick = 0; tick < 5; tick += 1) sim.tick({});
+  for (let tick = 0; tick < 6; tick += 1) sim.tick({});
   const events = sim.tick({ jumpPressed: true, jumpHeld: true });
   assert.equal(events.includes('Jumped'), false);
   assert.ok(sim.player.vy <= 0);
+});
+
+test('a jump does not re-arm coyote for a mid-air double jump', () => {
+  const sim = new Sim(createFlatLevel());
+  assert.ok(sim.tick({ jumpPressed: true, jumpHeld: true }).includes('Jumped'));
+  const jumpVy = sim.player.vy;
+  for (let tick = 0; tick < 5; tick += 1) {
+    const events = sim.tick({ jumpPressed: true, jumpHeld: true });
+    assert.equal(events.includes('Jumped'), false);
+    assert.ok(sim.player.vy < jumpVy, 'second press must not reset upward speed');
+  }
 });
 
 test('a jump buffered 5 ticks before landing still fires', () => {
@@ -123,6 +134,34 @@ test('a jump buffered 5 ticks before landing still fires', () => {
   assert.equal(jumped, true);
   assert.ok(sim.player.vy > 0);
   assert.equal(JUMP_BUFFER_TICKS, 7);
+});
+
+test('jump buffer covers its full 7-tick window and no longer', () => {
+  const probe = new Sim(createFlatLevel());
+  probe.setPlayer({ x: 0, y: 2, vy: 0, grounded: false });
+  let landingTick = 0;
+  while (!probe.player.grounded && landingTick < 120) {
+    probe.tick({});
+    landingTick += 1;
+  }
+  assert.ok(landingTick > 8 && landingTick < 120);
+
+  const run = (ticksBeforePress: number): boolean => {
+    const sim = new Sim(createFlatLevel());
+    sim.setPlayer({ x: 0, y: 2, vy: 0, grounded: false });
+    for (let tick = 0; tick < ticksBeforePress; tick += 1) sim.tick({});
+    sim.tick({ jumpPressed: true, jumpHeld: true });
+    let jumped = false;
+    for (let tick = 0; tick < landingTick && !jumped; tick += 1) {
+      jumped = sim.tick({ jumpHeld: true }).includes('Jumped');
+    }
+    return jumped;
+  };
+
+  // Press exactly 7 ticks before the landing tick: still inside the window.
+  assert.equal(run(landingTick - 8), true);
+  // One tick later than the window: the buffer has expired.
+  assert.equal(run(landingTick - 9), false);
 });
 
 test('swap preserves velocity exactly and ignores a second swap for 4 ticks', () => {
