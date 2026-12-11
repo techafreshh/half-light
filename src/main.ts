@@ -15,6 +15,7 @@ import {
   trailColor,
   trailColorCss,
   trailColorForAgeTicks,
+  trailColorBanded,
   trailColorRgb,
 } from './render/Palette';
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
@@ -58,9 +59,11 @@ const PREVIEW_LEVEL: LevelDef = {
   enemies: [
     {
       id: 'stalker-a',
+      // Long ground-level patrol inside the opening view, so its history
+      // trail is on screen from the first frame rather than off-camera.
       path: [
-        { x: 3.2, y: -2.55 },
-        { x: 5.4, y: -2.55 },
+        { x: -6.8, y: -2.55 },
+        { x: 1.6, y: -2.55 },
       ],
       speedTilesPerSecond: 1.4,
     },
@@ -88,6 +91,8 @@ const PREVIEW_GRAVITY = 26;
 
 interface PreviewInput {
   readonly keys: Set<InputAction>;
+  /** Ticks a jump press stays buffered, so a tap shorter than a frame lands. */
+  jumpBufferTicks: number;
 }
 
 function createPreviewState(level: LevelDef, mode: GameMode): SimState {
@@ -144,7 +149,8 @@ function stepPreview(
   const player = state.persistent.player;
   const left = input.keys.has('left');
   const right = input.keys.has('right');
-  const jump = input.keys.has('jump');
+  if (input.jumpBufferTicks > 0) input.jumpBufferTicks -= 1;
+  const jump = input.keys.has('jump') || input.jumpBufferTicks > 0;
   const move = Number(right) - Number(left);
   player.vx = move * PREVIEW_RUN_SPEED;
   player.facing = move < 0 ? -1 : 1;
@@ -153,6 +159,7 @@ function stepPreview(
   if (jump && player.grounded) {
     player.vy = PREVIEW_JUMP_SPEED;
     player.grounded = false;
+    input.jumpBufferTicks = 0;
   }
   player.vy -= PREVIEW_GRAVITY * stepSeconds;
   player.y += player.vy * stepSeconds;
@@ -176,12 +183,16 @@ function stepPreview(
   const enemy = state.world.enemies[0];
   if (enemy) {
     const enemyDef = level.enemies.find((candidate) => candidate.id === enemy.id);
-    const from = enemyDef?.path[0] ?? { x: 3.2, y: -2.55 };
-    const to = enemyDef?.path[1] ?? { x: 5.4, y: -2.55 };
-    const phase = pingPong((state.tick / 180) * 2);
+    const from = enemyDef?.path[0] ?? { x: -6.8, y: -2.55 };
+    const to = enemyDef?.path[1] ?? { x: 1.6, y: -2.55 };
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const speed = enemyDef?.speedTilesPerSecond ?? 1.4;
+    const oneWayTicks = Math.max(30, (distance / speed) * 60);
+    const phase = pingPong(state.tick / oneWayTicks);
     enemy.x = from.x + (to.x - from.x) * phase;
     enemy.y = from.y + (to.y - from.y) * phase;
-    enemy.direction = phase <= 1 ? 1 : -1;
+    enemy.direction =
+      Math.floor(state.tick / oneWayTicks) % 2 === 0 ? 1 : -1;
   }
 
   const projectile = state.world.projectiles[0];
@@ -294,6 +305,9 @@ interface DebugWindow extends Window {
   __camera?: Renderer['camera'];
   __trailColor?: typeof trailColor;
   trailColor?: typeof trailColor;
+  getTrailColor?: typeof trailColor;
+  trailColorForAge?: typeof trailColor;
+  trailColorBanded?: typeof trailColorBanded;
   trailColorRgb?: typeof trailColorRgb;
   trailColorForAgeTicks?: typeof trailColorForAgeTicks;
   getPalette?: typeof getPalette;
@@ -388,6 +402,9 @@ function publishDebug(api: HalfLightDebugApi): void {
   debugWindow.__camera = api.camera;
   debugWindow.__trailColor = trailColor;
   debugWindow.trailColor = trailColor;
+  debugWindow.getTrailColor = trailColor;
+  debugWindow.trailColorForAge = trailColor;
+  debugWindow.trailColorBanded = trailColorBanded;
   debugWindow.trailColorRgb = trailColorRgb;
   debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
   debugWindow.getPalette = getPalette;
@@ -441,10 +458,16 @@ function drawFallback(
 
 function startPreview(canvas: HTMLCanvasElement): void {
   const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
-  const input: PreviewInput = { keys: new Set<InputAction>() };
+  const input: PreviewInput = {
+    keys: new Set<InputAction>(),
+    jumpBufferTicks: 0,
+  };
   const renderer = new Renderer(canvas, {
     level: PREVIEW_LEVEL,
     viewHeightTiles: 10,
+    // No MSAA: flat fills stay exact-coloured and the 60fps budget holds
+    // even where WebGL is software-rendered.
+    antialias: false,
   });
 
   const setMode = (mode: GameMode): GameMode => {
@@ -476,6 +499,7 @@ function startPreview(canvas: HTMLCanvasElement): void {
       }
       if (actions.length > 0) event.preventDefault();
       for (const action of actions) input.keys.add(action);
+      if (actions.includes('jump')) input.jumpBufferTicks = 9;
     },
     true,
   );
@@ -523,6 +547,9 @@ function startFallback(canvas: HTMLCanvasElement): void {
   const debugWindow = window as DebugWindow;
   debugWindow.__trailColor = trailColor;
   debugWindow.trailColor = trailColor;
+  debugWindow.getTrailColor = trailColor;
+  debugWindow.trailColorForAge = trailColor;
+  debugWindow.trailColorBanded = trailColorBanded;
   debugWindow.trailColorRgb = trailColorRgb;
   debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
   debugWindow.getPalette = getPalette;
