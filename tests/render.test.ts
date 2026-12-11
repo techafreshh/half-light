@@ -27,7 +27,6 @@ import {
   worldToNdc,
 } from '../src/render/framing.ts';
 import { wispScaleFor, wispStretchFor, Wisp } from '../src/render/Wisp.ts';
-import { inputActionsForKey } from '../src/game/Input.ts';
 import { createOutlinedRect, trailSegmentQuad } from '../src/render/Shapes.ts';
 import {
   isEntityVisibleInMode,
@@ -147,21 +146,6 @@ test('camera bounds clamp zero-sized boot measurements', () => {
   assert.equal(framing.aspect, 1);
   assert.equal(framing.halfWidth, 5);
   assert.equal(framing.halfHeight, 5);
-});
-
-test('input actions resolve from code-only and key-only events', () => {
-  // Physical keyboards set both fields; synthetic/CDP events may set one.
-  assert.deepEqual(inputActionsForKey('ShiftLeft', 'Shift'), ['swap']);
-  assert.deepEqual(inputActionsForKey('', 'Shift'), ['swap']);
-  assert.deepEqual(inputActionsForKey('KeyX', ''), ['swap']);
-  assert.deepEqual(inputActionsForKey('', 'x'), ['swap']);
-  assert.deepEqual(inputActionsForKey('ArrowRight', ''), ['right']);
-  assert.deepEqual(inputActionsForKey('', 'ArrowRight'), ['right']);
-  assert.deepEqual(inputActionsForKey('', 'd'), ['right']);
-  assert.deepEqual(inputActionsForKey('KeyA', 'a'), ['left']);
-  assert.deepEqual(inputActionsForKey('', ' '), ['jump']);
-  assert.deepEqual(inputActionsForKey('Space', ' '), ['jump']);
-  assert.deepEqual(inputActionsForKey('Enter', 'Enter'), []);
 });
 
 test('trail ribbon quad widens a segment to both sides in tile units', () => {

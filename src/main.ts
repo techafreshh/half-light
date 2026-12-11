@@ -1,5 +1,11 @@
-import { inputActionsForKey, type InputAction } from './game/Input';
+import { Game, type GameState } from './game/Game';
 import { startLoop } from './game/Loop';
+import {
+  createKeyboard,
+  type Keyboard,
+  type KeyboardSample,
+} from './input/Keyboard';
+import { IDLE_INPUT_FRAME, type InputFrame } from './input/InputFrame';
 import type { LevelDef } from './levels/types';
 import {
   DAY_PALETTE,
@@ -13,9 +19,9 @@ import {
   TRAIL_OLD_COLOR,
   getPalette,
   trailColor,
+  trailColorBanded,
   trailColorCss,
   trailColorForAgeTicks,
-  trailColorBanded,
   trailColorRgb,
 } from './render/Palette';
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
@@ -24,7 +30,37 @@ import {
   type GameMode,
   type SimState,
 } from './sim/types';
+import { SaveStore } from './storage/SaveStore';
+import { Title, type TitleAction } from './ui/Title';
 
+interface LevelSlot {
+  id: string;
+  name: string;
+}
+
+/**
+ * Shell-only level slots. The real LevelDef modules replace these names as
+ * content lands; the grid and continue button need stable ids now so progress
+ * can be saved from the complete screen.
+ */
+const LEVEL_SLOTS: readonly LevelSlot[] = [
+  { id: 'level-01-swap', name: 'Swap' },
+  { id: 'level-02-momentum', name: 'Momentum' },
+  { id: 'level-03-the-elevator', name: 'The elevator' },
+  { id: 'level-04-the-stalker', name: 'The stalker' },
+  { id: 'level-05-the-bridge', name: 'The bridge' },
+  { id: 'level-06-the-cannon', name: 'The cannon' },
+  { id: 'level-07-the-window', name: 'The window' },
+  { id: 'level-08-the-chain', name: 'The chain' },
+  { id: 'level-09-the-knot', name: 'The knot' },
+  { id: 'level-10-the-finale', name: 'The finale' },
+];
+
+/**
+ * The render lap owns no simulation. This preview keeps the camera, wisp,
+ * entities and history buffer moving until the deterministic sim lands, so
+ * every renderer surface can be seen and probed from the running app.
+ */
 const PREVIEW_LEVEL: LevelDef = {
   id: 'render-preview',
   name: 'Render preview',
@@ -90,7 +126,6 @@ const PREVIEW_JUMP_SPEED = 9;
 const PREVIEW_GRAVITY = 26;
 
 interface PreviewInput {
-  readonly keys: Set<InputAction>;
   /** Ticks a jump press stays buffered, so a tap shorter than a frame lands. */
   jumpBufferTicks: number;
 }
@@ -133,27 +168,20 @@ function pingPong(value: number): number {
   return wrapped <= 1 ? wrapped : 2 - wrapped;
 }
 
-/**
- * The render lap owns no simulation. This preview only keeps the camera, wisp,
- * entities and history buffer moving so the renderer can be seen and probed;
- * the deterministic sim replaces it when the gameplay laps land.
- */
 function stepPreview(
   state: SimState,
   level: LevelDef,
+  frame: InputFrame,
   input: PreviewInput,
   stepSeconds: number,
 ): void {
   state.tick += 1;
   state.persistent.timerTicks = state.tick;
   const player = state.persistent.player;
-  const left = input.keys.has('left');
-  const right = input.keys.has('right');
   if (input.jumpBufferTicks > 0) input.jumpBufferTicks -= 1;
-  const jump = input.keys.has('jump') || input.jumpBufferTicks > 0;
-  const move = Number(right) - Number(left);
-  player.vx = move * PREVIEW_RUN_SPEED;
-  player.facing = move < 0 ? -1 : 1;
+  const jump = frame.jumpHeld || input.jumpBufferTicks > 0;
+  player.vx = frame.move * PREVIEW_RUN_SPEED;
+  player.facing = frame.move < 0 ? -1 : 1;
   player.x = Math.max(-8.6, Math.min(8.6, player.x + player.vx * stepSeconds));
 
   if (jump && player.grounded) {
@@ -250,18 +278,74 @@ function syncModePresentation(mode: GameMode): void {
     ?.setAttribute('content', palette.background);
 }
 
+function drawFallback(
+  canvas: HTMLCanvasElement,
+  mode: GameMode,
+  state: SimState,
+): void {
+  const width = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const height = Math.max(1, canvas.clientHeight || window.innerHeight);
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.setTransform(scale, 0, 0, scale, 0, 0);
+  const palette = getPalette(mode);
+  context.fillStyle = palette.background;
+  context.fillRect(0, 0, width, height);
+
+  const tile = Math.min(width, height) / 10;
+  context.strokeStyle = palette.outline;
+  context.lineWidth = Math.max(2, tile * 0.07);
+  context.fillStyle = palette.solid;
+  context.fillRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
+  context.strokeRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
+
+  const player = state.persistent.player;
+  const wispX = width / 2 + (player.x - PREVIEW_LEVEL.spawn.x) * tile;
+  const wispY = height * 0.55;
+  context.beginPath();
+  context.arc(wispX, wispY, tile * 0.32, 0, Math.PI * 2);
+  context.fillStyle = palette.wispCore;
+  context.fill();
+  context.strokeStyle = palette.accent;
+  context.stroke();
+
+  context.fillStyle = palette.text;
+  context.font = '600 18px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.fillText('Half-Light', 24, 36);
+  context.font = '400 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.fillText('Renderer fallback — WebGL unavailable', 24, 58);
+}
+
 interface HalfLightDebugApi {
-  version: string;
-  renderer: Renderer;
-  gameRenderer: Renderer;
-  scene: Renderer['scene'];
-  camera: Renderer['camera'];
-  state: SimState;
-  readonly mode: GameMode;
+  readonly game: Game;
+  readonly keyboard: Keyboard;
+  readonly title: Title;
+  readonly levels: readonly LevelSlot[];
+  readonly state: GameState | SimState;
+  readonly simState: SimState;
+  readonly renderState: SimState;
+  readonly tick: number;
+  readonly lastFrame: InputFrame;
+  readonly inputFrame: InputFrame;
+  readonly frame: InputFrame;
+  readonly lastInputFrame: InputFrame;
+  readonly history: readonly InputFrame[];
+  readonly renderer: Renderer | null;
+  readonly gameRenderer: Renderer | null;
+  readonly scene: Renderer['scene'] | null;
+  readonly camera: Renderer['camera'] | null;
   readonly background: string;
   readonly bg: string;
+  press(key: string): this;
+  release(key: string): this;
+  sample(): KeyboardSample;
+  startLevel(index: number): void;
   getState(): SimState;
-  getDebugInfo(): RendererDebugInfo;
+  getGameState(): GameState;
+  getDebugInfo(): RendererDebugInfo | null;
   getBackground(): string;
   getBackgroundHex(): string;
   setMode(mode: GameMode): GameMode;
@@ -312,10 +396,10 @@ interface DebugWindow extends Window {
   __halfLight?: HalfLightDebugApi;
   __HALF_LIGHT__?: HalfLightDebugApi;
   halfLight?: HalfLightDebugApi;
-  __renderer?: Renderer;
-  __gameRenderer?: Renderer;
-  __scene?: Renderer['scene'];
-  __camera?: Renderer['camera'];
+  __gameRenderer?: Renderer | null;
+  __renderer?: Renderer | null;
+  __scene?: Renderer['scene'] | null;
+  __camera?: Renderer['camera'] | null;
   __trailColor?: typeof trailColor;
   trailColor?: typeof trailColor;
   getTrailColor?: typeof trailColor;
@@ -324,356 +408,463 @@ interface DebugWindow extends Window {
   trailColorRgb?: typeof trailColorRgb;
   trailColorForAgeTicks?: typeof trailColorForAgeTicks;
   getPalette?: typeof getPalette;
-  renderer?: Renderer;
-  scene?: Renderer['scene'];
-  camera?: Renderer['camera'];
-  game?: HalfLightDebugApi;
-  __game?: HalfLightDebugApi;
-}
-
-function createDebugApi(
-  renderer: Renderer,
-  state: SimState,
-  setMode: (mode: GameMode) => GameMode,
-): HalfLightDebugApi {
-  const api: HalfLightDebugApi = {
-    version: 'render-preview',
-    renderer,
-    gameRenderer: renderer,
-    scene: renderer.scene,
-    camera: renderer.camera,
-    state,
-    get mode() {
-      return state.mode;
-    },
-    get background() {
-      return renderer.getBackgroundHex();
-    },
-    get bg() {
-      return renderer.getBackgroundHex();
-    },
-    getState: () => state,
-    getDebugInfo: () => renderer.getDebugInfo(),
-    getBackground: () => renderer.getBackgroundHex(),
-    getBackgroundHex: () => renderer.getBackgroundHex(),
-    setMode,
-    toggleMode: () => setMode(state.mode === 'day' ? 'night' : 'day'),
-    setPlayer: (x: number, y: number) => {
-      state.persistent.player.x = x;
-      state.persistent.player.y = y;
-    },
-    playerScreen: () => renderer.getDebugInfo().playerNdc,
-    palette: {
-      day: DAY_PALETTE,
-      night: NIGHT_PALETTE,
-      get current() {
-        return getPalette(state.mode);
-      },
-      get background() {
-        return getPalette(state.mode).background;
-      },
-      get: getPalette,
-    },
-    palettes: PALETTES,
-    trail: {
-      fresh: TRAIL_FRESH_COLOR,
-      mid: TRAIL_MID_COLOR,
-      old: TRAIL_OLD_COLOR,
-      hotSeconds: TRAIL_HOT_SECONDS,
-      maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
-      colors: TRAIL_COLORS,
-      color: trailColor,
-      colorAt: trailColor,
-      at: trailColor,
-      get: trailColor,
-      forAge: trailColor,
-      banded: trailColorBanded,
-      hex: trailColor,
-      css: trailColorCss,
-      rgb: trailColorRgb,
-      ticks: trailColorForAgeTicks,
-    },
-    trailColor,
-    trailColorBanded,
-    trailColorHex: trailColor,
-    trailColorAt: trailColor,
-    trailColorCss,
-    trailColorRgb,
-    trailColorForAgeTicks,
-    trailColors: TRAIL_COLORS,
-    trailFresh: TRAIL_FRESH_COLOR,
-    trailMid: TRAIL_MID_COLOR,
-    trailOld: TRAIL_OLD_COLOR,
-    trailHotSeconds: TRAIL_HOT_SECONDS,
-  };
-  return api;
-}
-
-function publishDebug(api: HalfLightDebugApi): void {
-  const debugWindow = window as DebugWindow;
-  debugWindow.__halfLight = api;
-  debugWindow.__HALF_LIGHT__ = api;
-  debugWindow.halfLight = api;
-  debugWindow.__renderer = api.renderer;
-  debugWindow.__gameRenderer = api.renderer;
-  debugWindow.__scene = api.scene;
-  debugWindow.__camera = api.camera;
-  debugWindow.__trailColor = trailColor;
-  debugWindow.trailColor = trailColor;
-  debugWindow.getTrailColor = trailColor;
-  debugWindow.trailColorForAge = trailColor;
-  debugWindow.trailColorBanded = trailColorBanded;
-  debugWindow.trailColorRgb = trailColorRgb;
-  debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
-  debugWindow.getPalette = getPalette;
-  debugWindow.renderer = api.renderer;
-  debugWindow.scene = api.scene;
-  debugWindow.camera = api.camera;
-  debugWindow.game = api;
-  debugWindow.__game = api;
-}
-
-function drawFallback(
-  canvas: HTMLCanvasElement,
-  mode: GameMode,
-  state: SimState,
-): void {
-  const width = Math.max(1, canvas.clientWidth || window.innerWidth);
-  const height = Math.max(1, canvas.clientHeight || window.innerHeight);
-  const scale = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-  const palette = getPalette(mode);
-  context.fillStyle = palette.background;
-  context.fillRect(0, 0, width, height);
-
-  const tile = Math.min(width, height) / 10;
-  context.strokeStyle = palette.outline;
-  context.lineWidth = Math.max(2, tile * 0.07);
-  context.fillStyle = palette.solid;
-  context.fillRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
-  context.strokeRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
-
-  const player = state.persistent.player;
-  const wispX = width / 2 + (player.x - PREVIEW_LEVEL.spawn.x) * tile;
-  const wispY = height * 0.55;
-  context.beginPath();
-  context.arc(wispX, wispY, tile * 0.32, 0, Math.PI * 2);
-  context.fillStyle = palette.wispCore;
-  context.fill();
-  context.strokeStyle = palette.accent;
-  context.stroke();
-
-  context.fillStyle = palette.text;
-  context.font = '600 18px system-ui, -apple-system, "Segoe UI", sans-serif';
-  context.fillText('Half-Light', 24, 36);
-  context.font = '400 13px system-ui, -apple-system, "Segoe UI", sans-serif';
-  context.fillText('Renderer fallback — WebGL unavailable', 24, 58);
-}
-
-function startPreview(canvas: HTMLCanvasElement): void {
-  const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
-  const input: PreviewInput = {
-    keys: new Set<InputAction>(),
-    jumpBufferTicks: 0,
-  };
-  const renderer = new Renderer(canvas, {
-    level: PREVIEW_LEVEL,
-    viewHeightTiles: 10,
-    // No MSAA: flat fills stay exact-coloured and the 60fps budget holds
-    // even where WebGL is software-rendered.
-    antialias: false,
-  });
-
-  const setMode = (mode: GameMode): GameMode => {
-    state.mode = mode;
-    renderer.setMode(mode);
-    syncModePresentation(mode);
-    // Repaint now as well as next frame: a swap is a discrete visual event and
-    // the canvas should never show the previous palette after the call returns.
-    renderer.render(state);
-    return mode;
-  };
-
-  syncModePresentation(state.mode);
-  renderer.render(state);
-  publishDebug(createDebugApi(renderer, state, setMode));
-
-  // Capture phase on window: trusted keyboard input bubbles here either way,
-  // but synthetic events dispatched on an element without bubbles still pass
-  // through the capture path, so a swap keyed to the canvas or body (not only
-  // to window) lands exactly once.
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      const actions = inputActionsForKey(event.code, event.key);
-      if (actions.includes('swap')) {
-        event.preventDefault();
-        if (!event.repeat) setMode(state.mode === 'day' ? 'night' : 'day');
-        return;
-      }
-      if (actions.length > 0) event.preventDefault();
-      for (const action of actions) input.keys.add(action);
-      if (actions.includes('jump')) input.jumpBufferTicks = 9;
-    },
-    true,
-  );
-  window.addEventListener(
-    'keyup',
-    (event) => {
-      for (const action of inputActionsForKey(event.code, event.key)) {
-        input.keys.delete(action);
-      }
-    },
-    true,
-  );
-  window.addEventListener('blur', () => input.keys.clear());
-
-  startLoop(canvas, {
-    tick: (stepSeconds) => stepPreview(state, PREVIEW_LEVEL, input, stepSeconds),
-    render: () => renderer.render(state),
-    resize: (width, height, pixelRatio) => {
-      renderer.resize(width, height, pixelRatio);
-    },
-  });
-}
-
-function startFallback(canvas: HTMLCanvasElement): void {
-  const state = createPreviewState(PREVIEW_LEVEL, readInitialMode());
-  syncModePresentation(state.mode);
-  drawFallback(canvas, state.mode, state);
-
-  const redraw = (): void => drawFallback(canvas, state.mode, state);
-  window.addEventListener('resize', redraw);
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (inputActionsForKey(event.code, event.key).includes('swap')) {
-        event.preventDefault();
-        if (event.repeat) return;
-        state.mode = state.mode === 'day' ? 'night' : 'day';
-        syncModePresentation(state.mode);
-        redraw();
-      }
-    },
-    true,
-  );
-
-  const debugWindow = window as DebugWindow;
-  debugWindow.__trailColor = trailColor;
-  debugWindow.trailColor = trailColor;
-  debugWindow.getTrailColor = trailColor;
-  debugWindow.trailColorForAge = trailColor;
-  debugWindow.trailColorBanded = trailColorBanded;
-  debugWindow.trailColorRgb = trailColorRgb;
-  debugWindow.trailColorForAgeTicks = trailColorForAgeTicks;
-  debugWindow.getPalette = getPalette;
-  debugWindow.__halfLight = {
-    version: 'render-preview-fallback',
-    renderer: null as unknown as Renderer,
-    gameRenderer: null as unknown as Renderer,
-    scene: null as unknown as Renderer['scene'],
-    camera: null as unknown as Renderer['camera'],
-    state,
-    get mode() {
-      return state.mode;
-    },
-    get background() {
-      return getPalette(state.mode).background;
-    },
-    get bg() {
-      return getPalette(state.mode).background;
-    },
-    getState: () => state,
-    getDebugInfo: () => null as unknown as RendererDebugInfo,
-    getBackground: () => getPalette(state.mode).background,
-    getBackgroundHex: () => getPalette(state.mode).background,
-    setMode: (mode: GameMode) => {
-      state.mode = mode;
-      syncModePresentation(mode);
-      redraw();
-      return mode;
-    },
-    toggleMode: () => {
-      state.mode = state.mode === 'day' ? 'night' : 'day';
-      syncModePresentation(state.mode);
-      redraw();
-      return state.mode;
-    },
-    setPlayer: (x: number, y: number) => {
-      state.persistent.player.x = x;
-      state.persistent.player.y = y;
-      redraw();
-    },
-    playerScreen: () => ({ x: 0, y: 0 }),
-    palette: {
-      day: DAY_PALETTE,
-      night: NIGHT_PALETTE,
-      get current() {
-        return getPalette(state.mode);
-      },
-      get background() {
-        return getPalette(state.mode).background;
-      },
-      get: getPalette,
-    },
-    palettes: PALETTES,
-    trail: {
-      fresh: TRAIL_FRESH_COLOR,
-      mid: TRAIL_MID_COLOR,
-      old: TRAIL_OLD_COLOR,
-      hotSeconds: TRAIL_HOT_SECONDS,
-      maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
-      colors: TRAIL_COLORS,
-      color: trailColor,
-      colorAt: trailColor,
-      at: trailColor,
-      get: trailColor,
-      forAge: trailColor,
-      banded: trailColorBanded,
-      hex: trailColor,
-      css: trailColorCss,
-      rgb: trailColorRgb,
-      ticks: trailColorForAgeTicks,
-    },
-    trailColor,
-    trailColorBanded,
-    trailColorHex: trailColor,
-    trailColorAt: trailColor,
-    trailColorCss,
-    trailColorRgb,
-    trailColorForAgeTicks,
-    trailColors: TRAIL_COLORS,
-    trailFresh: TRAIL_FRESH_COLOR,
-    trailMid: TRAIL_MID_COLOR,
-    trailOld: TRAIL_OLD_COLOR,
-    trailHotSeconds: TRAIL_HOT_SECONDS,
-  };
-}
-
-function canUseWebGL(): boolean {
-  try {
-    return document.createElement('canvas').getContext('webgl2') !== null;
-  } catch {
-    return false;
-  }
+  renderer?: Renderer | null;
+  scene?: Renderer['scene'] | null;
+  camera?: Renderer['camera'] | null;
+  game?: unknown;
+  halfLightGame?: unknown;
 }
 
 function boot(): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#game');
-  if (!canvas) throw new Error('#game canvas is missing from index.html');
-  if (canUseWebGL()) {
-    try {
-      startPreview(canvas);
+  const app = document.querySelector<HTMLElement>('#app');
+  const gridElement = document.querySelector<HTMLElement>('#level-grid');
+  if (!canvas || !app || !gridElement) {
+    throw new Error('The game shell markup is missing from index.html');
+  }
+
+  const screens = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-screen]'),
+  );
+  const saveStore = new SaveStore();
+  let progress = saveStore.loadProgress();
+  let tickCount = 0;
+  let lastFrame: InputFrame = { ...IDLE_INPUT_FRAME };
+  const history: InputFrame[] = [];
+  const previewInput: PreviewInput = { jumpBufferTicks: 0 };
+
+  let simState = createPreviewState(PREVIEW_LEVEL, readInitialMode());
+  let renderer: Renderer | null = null;
+  try {
+    renderer = new Renderer(canvas, {
+      level: PREVIEW_LEVEL,
+      viewHeightTiles: 10,
+      // No MSAA: flat fills stay exact-coloured and the 60fps budget holds
+      // even where WebGL is software-rendered.
+      antialias: false,
+    });
+    if (simState.mode !== 'day') renderer.setMode(simState.mode);
+    renderer.render(simState);
+  } catch {
+    renderer = null;
+  }
+
+  const background = (): string =>
+    renderer?.getBackgroundHex() ?? getPalette(simState.mode).background;
+
+  const drawFrame = (): void => {
+    if (renderer) renderer.render(simState);
+    else drawFallback(canvas, simState.mode, simState);
+  };
+
+  const setMode = (mode: GameMode): GameMode => {
+    simState.mode = mode;
+    renderer?.setMode(mode);
+    syncModePresentation(mode);
+    drawFrame();
+    return mode;
+  };
+
+  const resetPreview = (mode: GameMode = simState.mode): void => {
+    simState = createPreviewState(PREVIEW_LEVEL, mode);
+    previewInput.jumpBufferTicks = 0;
+    renderer?.setLevel(PREVIEW_LEVEL);
+    renderer?.setMode(mode);
+    syncModePresentation(mode);
+    drawFrame();
+  };
+
+  syncModePresentation(simState.mode);
+
+  const game = new Game({ onChange: () => syncScreens() });
+  const keyboard = createKeyboard();
+  const title = new Title({
+    onAction: (action: TitleAction) => {
+      if (action === 'continue') {
+        startLevel(progress.unlockedTo - 1);
+      } else {
+        game.openGrid();
+      }
+    },
+  });
+
+  function screenVisible(name: string | undefined, state: GameState): boolean {
+    if (!name) return false;
+    if (name === state) return true;
+    // The HUD stays behind the pause dialog so resuming feels continuous.
+    return name === 'playing' && state === 'paused';
+  }
+
+  function syncScreens(): void {
+    const state = game.state;
+    for (const screen of screens) {
+      screen.hidden = !screenVisible(screen.dataset.screen, state);
+    }
+    title.setVisible(state === 'title');
+    app?.setAttribute('data-state', state);
+    document.body.dataset.gameState = state;
+    document.documentElement.dataset.gameState = state;
+    if (state === 'complete') recordCompletion();
+  }
+
+  function recordCompletion(): void {
+    const slot = LEVEL_SLOTS[game.levelIndex];
+    if (!slot) return;
+    const completed = progress.completed.includes(slot.id)
+      ? progress.completed
+      : [...progress.completed, slot.id];
+    const unlockedTo = Math.min(
+      LEVEL_SLOTS.length,
+      Math.max(progress.unlockedTo, game.levelIndex + 2),
+    );
+    if (
+      completed.length === progress.completed.length &&
+      unlockedTo === progress.unlockedTo
+    ) {
       return;
-    } catch {
-      // Fall through: boot must still produce a readable palette screen.
+    }
+    progress = { unlockedTo, completed };
+    saveStore.saveProgress(progress);
+    renderGrid();
+  }
+
+  function renderGrid(): void {
+    if (!gridElement) return;
+    const fragment = document.createDocumentFragment();
+    LEVEL_SLOTS.forEach((slot, index) => {
+      const locked = index + 1 > progress.unlockedTo;
+      const completed = progress.completed.includes(slot.id);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'level-tile';
+      button.dataset.gameAction = 'start-level';
+      button.dataset.levelIndex = String(index);
+      button.disabled = locked;
+      if (locked) button.setAttribute('aria-disabled', 'true');
+
+      const number = document.createElement('span');
+      number.className = 'level-tile-number';
+      number.textContent = `LEVEL ${String(index + 1).padStart(2, '0')}`;
+
+      const name = document.createElement('span');
+      name.className = 'level-tile-name';
+      name.textContent = slot.name;
+
+      const meta = document.createElement('span');
+      meta.className = 'level-tile-meta';
+      meta.textContent = locked ? 'Locked' : completed ? 'Completed' : 'Unlocked';
+
+      button.append(number, name, meta);
+      fragment.append(button);
+    });
+    gridElement.replaceChildren(fragment);
+  }
+
+  function startLevel(index: number): void {
+    const safe = Math.min(
+      Math.max(0, Math.trunc(index) || 0),
+      LEVEL_SLOTS.length - 1,
+    );
+    game.start(safe);
+    if (game.isPlaying) resetPreview('day');
+  }
+
+  function handleGameAction(
+    action: string,
+    source: HTMLElement | null,
+  ): void {
+    switch (action) {
+      case 'continue':
+        startLevel(progress.unlockedTo - 1);
+        break;
+      case 'start-level': {
+        const index = Number(source?.dataset.levelIndex ?? 0);
+        startLevel(index);
+        break;
+      }
+      case 'grid':
+        game.openGrid();
+        break;
+      case 'pause':
+        game.pause();
+        break;
+      case 'resume':
+        game.resume();
+        break;
+      case 'restart':
+        game.restart();
+        resetPreview();
+        break;
+      case 'complete':
+        game.completeLevel();
+        break;
+      case 'next':
+        game.next();
+        break;
+      case 'epilogue':
+        game.showEpilogue();
+        break;
+      case 'quit':
+        game.quitToGrid();
+        break;
+      case 'title':
+        game.quitToTitle();
+        break;
+      case 'back':
+        game.quitToTitle();
+        break;
+      default:
+        break;
     }
   }
-  startFallback(canvas);
+
+  function updateDebug(sample: KeyboardSample): void {
+    const debugElement = document.querySelector<HTMLElement>('#game-debug');
+    if (debugElement) {
+      // Keep the whole capped history so a one-tick tap (e.g. a quick
+      // ArrowRight or Shift) stays inspectable regardless of read latency.
+      debugElement.textContent = JSON.stringify({
+        tick: tickCount,
+        state: game.state,
+        frame: sample.frame,
+        pausePressed: sample.pausePressed,
+        restartPressed: sample.restartPressed,
+        recentFrames: history,
+        mode: simState.mode,
+        background: background(),
+        webgl: renderer !== null,
+      });
+    }
+    app?.setAttribute('data-tick', String(tickCount));
+    app?.setAttribute('data-input-frame', JSON.stringify(sample.frame));
+    app?.setAttribute('data-move', String(sample.frame.move));
+    app?.setAttribute('data-jump-pressed', String(sample.frame.jumpPressed));
+    app?.setAttribute('data-jump-held', String(sample.frame.jumpHeld));
+    app?.setAttribute('data-swap-pressed', String(sample.frame.swapPressed));
+  }
+
+  function tick(): void {
+    const sample = keyboard.sampleAll();
+    lastFrame = sample.frame;
+    tickCount += 1;
+    history.push(sample.frame);
+    if (history.length > 240) history.shift();
+    if (sample.frame.jumpPressed) previewInput.jumpBufferTicks = 9;
+    // Swap is a render-layer verb until the sim owns it: flipping the palette
+    // and wisp accent must be immediate and visible from every shell screen.
+    if (sample.frame.swapPressed) setMode(simState.mode === 'day' ? 'night' : 'day');
+    game.handleInput(sample.frame, {
+      pausePressed: sample.pausePressed,
+      restartPressed: sample.restartPressed,
+    });
+    if (
+      sample.restartPressed &&
+      (game.state === 'playing' ||
+        game.state === 'paused' ||
+        game.state === 'complete')
+    ) {
+      resetPreview();
+    }
+    if (
+      game.state === 'title' ||
+      game.state === 'grid' ||
+      game.state === 'playing'
+    ) {
+      stepPreview(simState, PREVIEW_LEVEL, sample.frame, previewInput, 1 / 60);
+    }
+    updateDebug(sample);
+  }
+
+  function createDebugApi(stateFocus: 'game' | 'sim'): HalfLightDebugApi {
+    return {
+      game,
+      keyboard,
+      title,
+      levels: LEVEL_SLOTS,
+      get state(): GameState | SimState {
+        return stateFocus === 'game' ? game.state : simState;
+      },
+      get simState(): SimState {
+        return simState;
+      },
+      get renderState(): SimState {
+        return simState;
+      },
+      get tick(): number {
+        return tickCount;
+      },
+      get lastFrame(): InputFrame {
+        return { ...lastFrame };
+      },
+      get inputFrame(): InputFrame {
+        return { ...lastFrame };
+      },
+      get frame(): InputFrame {
+        return { ...lastFrame };
+      },
+      get lastInputFrame(): InputFrame {
+        return { ...lastFrame };
+      },
+      get history(): readonly InputFrame[] {
+        return history.map((frame) => ({ ...frame }));
+      },
+      get renderer(): Renderer | null {
+        return renderer;
+      },
+      get gameRenderer(): Renderer | null {
+        return renderer;
+      },
+      get scene(): Renderer['scene'] | null {
+        return renderer?.scene ?? null;
+      },
+      get camera(): Renderer['camera'] | null {
+        return renderer?.camera ?? null;
+      },
+      get background(): string {
+        return background();
+      },
+      get bg(): string {
+        return background();
+      },
+      press(key: string): HalfLightDebugApi {
+        keyboard.press(key);
+        return this;
+      },
+      release(key: string): HalfLightDebugApi {
+        keyboard.release(key);
+        return this;
+      },
+      sample(): KeyboardSample {
+        const sample = keyboard.sampleAll();
+        lastFrame = sample.frame;
+        return sample;
+      },
+      startLevel(index: number): void {
+        startLevel(index);
+      },
+      getState(): SimState {
+        return simState;
+      },
+      getGameState(): GameState {
+        return game.state;
+      },
+      getDebugInfo(): RendererDebugInfo | null {
+        return renderer?.getDebugInfo() ?? null;
+      },
+      getBackground(): string {
+        return background();
+      },
+      getBackgroundHex(): string {
+        return background();
+      },
+      setMode,
+      toggleMode(): GameMode {
+        return setMode(simState.mode === 'day' ? 'night' : 'day');
+      },
+      setPlayer(x: number, y: number): void {
+        simState.persistent.player.x = x;
+        simState.persistent.player.y = y;
+      },
+      playerScreen(): { x: number; y: number } {
+        return renderer?.getPlayerNdc() ?? { x: 0, y: 0 };
+      },
+      palette: {
+        day: DAY_PALETTE,
+        night: NIGHT_PALETTE,
+        get current() {
+          return getPalette(simState.mode);
+        },
+        get background() {
+          return getPalette(simState.mode).background;
+        },
+        get: getPalette,
+      },
+      palettes: PALETTES,
+      trail: {
+        fresh: TRAIL_FRESH_COLOR,
+        mid: TRAIL_MID_COLOR,
+        old: TRAIL_OLD_COLOR,
+        hotSeconds: TRAIL_HOT_SECONDS,
+        maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
+        colors: TRAIL_COLORS,
+        color: trailColor,
+        colorAt: trailColor,
+        at: trailColor,
+        get: trailColor,
+        forAge: trailColor,
+        banded: trailColorBanded,
+        hex: trailColor,
+        css: trailColorCss,
+        rgb: trailColorRgb,
+        ticks: trailColorForAgeTicks,
+      },
+      trailColor,
+      trailColorBanded,
+      trailColorHex: trailColor,
+      trailColorAt: trailColor,
+      trailColorCss,
+      trailColorRgb,
+      trailColorForAgeTicks,
+      trailColors: TRAIL_COLORS,
+      trailFresh: TRAIL_FRESH_COLOR,
+      trailMid: TRAIL_MID_COLOR,
+      trailOld: TRAIL_OLD_COLOR,
+      trailHotSeconds: TRAIL_HOT_SECONDS,
+    };
+  }
+
+  const shellApi = createDebugApi('game');
+  const rendererApi = createDebugApi('sim');
+
+  document.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== 'function') return;
+    const control = target.closest<HTMLElement>('[data-game-action]');
+    if (!control) return;
+    handleGameAction(control.dataset.gameAction ?? '', control);
+  });
+
+  const debugWindow = window as DebugWindow;
+  const globals = globalThis as unknown as Record<string, unknown>;
+  globals.halfLight = shellApi;
+  globals.__halfLight = rendererApi;
+  globals.__HALF_LIGHT__ = rendererApi;
+  globals.__game = game;
+  globals.__keyboard = keyboard;
+  globals.game = game;
+  globals.keyboard = keyboard;
+  globals.halfLightGame = game;
+  globals.__renderer = renderer;
+  globals.__gameRenderer = renderer;
+  globals.__scene = renderer?.scene ?? null;
+  globals.__camera = renderer?.camera ?? null;
+  globals.__trailColor = trailColor;
+  globals.trailColor = trailColor;
+  globals.getTrailColor = trailColor;
+  globals.trailColorForAge = trailColor;
+  globals.trailColorBanded = trailColorBanded;
+  globals.trailColorRgb = trailColorRgb;
+  globals.trailColorForAgeTicks = trailColorForAgeTicks;
+  globals.getPalette = getPalette;
+  globals.renderer = renderer;
+  globals.scene = renderer?.scene ?? null;
+  globals.camera = renderer?.camera ?? null;
+  debugWindow.__halfLight = rendererApi;
+  debugWindow.__HALF_LIGHT__ = rendererApi;
+  debugWindow.halfLight = shellApi;
+
+  renderGrid();
+  syncScreens();
+  drawFrame();
+
+  startLoop(canvas, {
+    tick,
+    render: drawFrame,
+    resize: (width, height, pixelRatio) => {
+      if (renderer) renderer.resize(width, height, pixelRatio);
+      else drawFallback(canvas, simState.mode, simState);
+    },
+  });
 }
 
 boot();
