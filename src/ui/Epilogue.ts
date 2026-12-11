@@ -167,16 +167,22 @@ export class Epilogue {
     if (this.totalsElement) {
       this.totalsElement.textContent = totals.totalsLabel;
       this.totalsElement.dataset.totalTime = totals.timeLabel;
+      this.totalsElement.dataset.time = totals.timeLabel;
       this.totalsElement.dataset.totalTimeMs = String(totals.timeMs);
       this.totalsElement.dataset.totalDeaths = String(totals.deaths);
+      this.totalsElement.dataset.deaths = String(totals.deaths);
       this.totalsElement.dataset.totalSparks = String(totals.sparks);
+      this.totalsElement.dataset.sparks = String(totals.sparks);
       this.totalsElement.dataset.sparkTotal = String(totals.sparksTotal);
     }
     if (this.root) {
       this.root.dataset.totalTime = totals.timeLabel;
+      this.root.dataset.time = totals.timeLabel;
       this.root.dataset.totalTimeMs = String(totals.timeMs);
       this.root.dataset.totalDeaths = String(totals.deaths);
+      this.root.dataset.deaths = String(totals.deaths);
       this.root.dataset.totalSparks = String(totals.sparks);
+      this.root.dataset.sparks = String(totals.sparks);
       this.root.dataset.sparkTotal = String(totals.sparksTotal);
       this.root.dataset.finalLine = totals.line;
     }

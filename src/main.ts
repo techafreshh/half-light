@@ -861,7 +861,15 @@ function boot(): void {
   }
 
   function seedSavedSparks(sim: Sim, level: LevelDef): void {
-    const mask = saveStore.loadSparks()[level.id] ?? 0;
+    const saved = saveStore.loadSparks();
+    const index = LEVEL_SLOTS.findIndex((slot) => slot.id === level.id);
+    const shortKey =
+      index >= 0 ? `level-${String(index + 1).padStart(2, '0')}` : null;
+    const mask =
+      saved[level.id] ??
+      (shortKey ? saved[shortKey] : undefined) ??
+      (index >= 0 ? saved[String(index + 1)] : undefined) ??
+      0;
     if (mask) applySparkMask(sim.state, mask, level.id);
   }
 
