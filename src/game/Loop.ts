@@ -1,5 +1,6 @@
-const FIXED_STEP_SECONDS = 1 / 60;
-const MAX_FRAME_SECONDS = 0.25;
+export const TICK_RATE = 60;
+export const FIXED_STEP_SECONDS = 1 / TICK_RATE;
+export const MAX_FRAME_SECONDS = 0.25;
 
 export interface LoopHandlers {
   /** Advance the simulation by exactly one fixed step. */
@@ -17,6 +18,37 @@ export interface LoopOptions {
 
 export interface Loop {
   stop(): void;
+}
+
+export interface AccumulatorAdvance {
+  ticks: number;
+  accumulator: number;
+  alpha: number;
+}
+
+/**
+ * Consume wall-clock time in exact fixed steps. Long stalls are clamped so a
+ * hidden tab or debugger pause cannot trigger an unbounded catch-up spiral.
+ */
+export function advanceAccumulator(
+  accumulator: number,
+  elapsedSeconds: number,
+  fixedStepSeconds: number = FIXED_STEP_SECONDS,
+  maxFrameSeconds: number = MAX_FRAME_SECONDS,
+): AccumulatorAdvance {
+  const step = fixedStepSeconds > 0 ? fixedStepSeconds : FIXED_STEP_SECONDS;
+  const elapsed = Math.min(Math.max(elapsedSeconds, 0), maxFrameSeconds);
+  let remaining = accumulator + elapsed;
+  let ticks = 0;
+  while (remaining >= step) {
+    remaining -= step;
+    ticks += 1;
+  }
+  return {
+    ticks,
+    accumulator: remaining,
+    alpha: remaining / step,
+  };
 }
 
 /**
@@ -47,14 +79,18 @@ export function startLoop(
   const frame = (now: number): void => {
     if (!running) return;
     frameId = requestAnimationFrame(frame);
-    // Clamp long stalls (hidden tab, debugger) so catch-up cannot spiral.
-    accumulator += Math.min((now - lastTime) / 1000, maxFrame);
+    const advance = advanceAccumulator(
+      accumulator,
+      (now - lastTime) / 1000,
+      fixedStep,
+      maxFrame,
+    );
+    accumulator = advance.accumulator;
     lastTime = now;
-    while (accumulator >= fixedStep) {
+    for (let i = 0; i < advance.ticks; i += 1) {
       handlers.tick(fixedStep);
-      accumulator -= fixedStep;
     }
-    handlers.render(accumulator / fixedStep);
+    handlers.render(advance.alpha);
   };
 
   const resizeObserver =
