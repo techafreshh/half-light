@@ -1,0 +1,213 @@
+import type {
+  CrumbleDef,
+  LevelDef,
+  SolidDef,
+} from '../levels/types.ts';
+import { SIM_TICK_RATE } from '../sim/Player.ts';
+import type {
+  CrumbleState,
+  GameMode,
+  PlayerState,
+  RewindableState,
+} from '../sim/types.ts';
+import { overlaps, playerAabb } from '../sim/World.ts';
+
+/** A level that omits the delay still gets the design's two-second bridge. */
+export const DEFAULT_COLLAPSE_SECONDS = 2;
+/** Feet probe: a player resting exactly on the top edge is still "stepping". */
+export const CRUMBLE_CONTACT_PROBE = 0.08;
+
+/** Convert authored seconds to fixed ticks, rounding to the nearest tick. */
+export function secondsToTicks(
+  seconds: number | undefined,
+  fallbackSeconds: number,
+): number {
+  const value =
+    typeof seconds === 'number' && Number.isFinite(seconds)
+      ? seconds
+      : fallbackSeconds;
+  return Math.max(0, Math.round(value * SIM_TICK_RATE));
+}
+
+export function collapseTicks(
+  def: Pick<CrumbleDef, 'collapseDelaySeconds'>,
+): number {
+  return secondsToTicks(def.collapseDelaySeconds, DEFAULT_COLLAPSE_SECONDS);
+}
+
+export function restoreTicks(
+  def: Pick<CrumbleDef, 'restoreDelaySeconds'>,
+): number {
+  return secondsToTicks(def.restoreDelaySeconds, 0);
+}
+
+/** Crumbles exist only in their authored layer; `both` is the default. */
+export function isCrumbleInMode(
+  def: Pick<CrumbleDef, 'mode'>,
+  mode: GameMode,
+): boolean {
+  const defMode = def.mode ?? 'both';
+  return defMode === 'both' || defMode === mode;
+}
+
+/**
+ * A crumble blocks movement until its integrity is exhausted. The collapsed
+ * flag is the terminal state and wins over a stale non-zero integrity.
+ */
+export function isCrumbleCollidable(state: CrumbleState): boolean {
+  return !state.collapsed && state.integrity > 0;
+}
+
+export function createCrumbleState(def: CrumbleDef): CrumbleState {
+  return {
+    id: def.id,
+    integrity: 1,
+    collapsed: false,
+    triggered: false,
+    elapsedTicks: 0,
+    goneTicks: 0,
+  };
+}
+
+export function createCrumbleStates(
+  level: Pick<LevelDef, 'crumbles'>,
+): CrumbleState[] {
+  return level.crumbles.map(createCrumbleState);
+}
+
+/** Solid contribution of an intact crumble, bottom-left rect convention. */
+export function crumbleSolid(def: CrumbleDef): SolidDef {
+  return {
+    x: def.rect.x,
+    y: def.rect.y,
+    width: def.rect.width,
+    height: def.rect.height,
+    mode: def.mode ?? 'both',
+  };
+}
+
+/** Collidable crumble rects for the current layer, ready for `World`. */
+export function crumbleSolids(
+  world: RewindableState,
+  level: Pick<LevelDef, 'crumbles'>,
+  mode: GameMode,
+): SolidDef[] {
+  const solids: SolidDef[] = [];
+  for (const def of level.crumbles) {
+    if (!isCrumbleInMode(def, mode)) continue;
+    const state = world.crumbles.find((candidate) => candidate.id === def.id);
+    if (!state || !isCrumbleCollidable(state)) continue;
+    solids.push(crumbleSolid(def));
+  }
+  return solids;
+}
+
+/**
+ * Contact is read from a downward probe so the exact top-edge touch of a
+ * grounded player counts; an AABB overlap alone misses a player standing on it.
+ */
+export function isPlayerOnCrumble(
+  player: PlayerState,
+  def: Pick<CrumbleDef, 'rect'>,
+): boolean {
+  const box = playerAabb(player);
+  return overlaps(
+    {
+      x: box.x,
+      y: box.y - CRUMBLE_CONTACT_PROBE,
+      width: box.width,
+      height: box.height + CRUMBLE_CONTACT_PROBE,
+    },
+    def.rect,
+  );
+}
+
+function resetCrumble(state: CrumbleState): void {
+  state.integrity = 1;
+  state.collapsed = false;
+  state.triggered = false;
+  state.elapsedTicks = 0;
+  state.goneTicks = 0;
+}
+
+/**
+ * Advance one Day tick. Contact arms the collapse; while armed the crumble
+ * remains intact for `collapseDelaySeconds`, then its integrity drops to zero.
+ * Night never simulates forward logic: its world comes from the rewind ring,
+ * so integrity there is restored backward by the recorded snapshots.
+ */
+export function stepCrumble(
+  state: CrumbleState,
+  def: CrumbleDef,
+  player: PlayerState | null,
+  mode: GameMode = 'day',
+): void {
+  if (mode !== 'day' || !isCrumbleInMode(def, mode)) return;
+
+  if (state.collapsed) {
+    const restore = restoreTicks(def);
+    if (restore <= 0) return;
+    const gone = (state.goneTicks ?? 0) + 1;
+    if (gone < restore) {
+      state.goneTicks = gone;
+      return;
+    }
+    resetCrumble(state);
+    // A player still standing on a reassembled crumble re-arms it at once.
+    if (player && isPlayerOnCrumble(player, def)) state.triggered = true;
+    return;
+  }
+
+  if (player && isPlayerOnCrumble(player, def)) state.triggered = true;
+  if (!state.triggered) return;
+
+  const delay = collapseTicks(def);
+  const elapsed = Math.min(delay, (state.elapsedTicks ?? 0) + 1);
+  state.elapsedTicks = elapsed;
+  if (delay <= 0 || elapsed >= delay) {
+    state.integrity = 0;
+    state.collapsed = true;
+    state.goneTicks = 0;
+  }
+}
+
+/** Apply each level crumble to its matching runtime state. */
+export function updateCrumbles(
+  world: RewindableState,
+  level: Pick<LevelDef, 'crumbles'>,
+  player: PlayerState | null,
+  mode: GameMode = 'day',
+): void {
+  if (mode !== 'day') return;
+  for (const def of level.crumbles) {
+    const state = world.crumbles.find((candidate) => candidate.id === def.id);
+    if (!state) continue;
+    stepCrumble(state, def, player, mode);
+  }
+}
+
+/** Runtime mirror of the crumble contract for validators and JS probes. */
+export const Crumble = {
+  defaultCollapseSeconds: DEFAULT_COLLAPSE_SECONDS,
+  contactProbe: CRUMBLE_CONTACT_PROBE,
+  collapseTicks,
+  restoreTicks,
+  inMode: isCrumbleInMode,
+  collidable: isCrumbleCollidable,
+  create: createCrumbleState,
+  createAll: createCrumbleStates,
+  solid: crumbleSolid,
+  solids: crumbleSolids,
+  onPlayer: isPlayerOnCrumble,
+  step: stepCrumble,
+  update: updateCrumbles,
+} as const;
+
+export const stepCrumbleState = stepCrumble;
+export const tickCrumble = stepCrumble;
+export const advanceCrumble = stepCrumble;
+export const updateCrumble = updateCrumbles;
+export const stepCrumbles = updateCrumbles;
+export const crumbleCollision = isCrumbleCollidable;
+
+export default Crumble;

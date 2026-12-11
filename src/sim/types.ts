@@ -30,6 +30,12 @@ export interface CrumbleState {
   /** 1 = intact, 0 = fully collapsed. */
   integrity: number;
   collapsed: boolean;
+  /** Set once the player has stood on the crumble; without it no collapse starts. */
+  triggered?: boolean;
+  /** Collapse countdown progress in fixed ticks. */
+  elapsedTicks?: number;
+  /** Restore countdown progress in fixed ticks after a collapse. */
+  goneTicks?: number;
 }
 
 export interface EnemyState {

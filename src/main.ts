@@ -31,6 +31,7 @@ import {
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
 import type { PostFx, PostFxDebugState } from './render/PostFx';
 import { FALL_OUT_DEPTH, Sim } from './sim/Sim';
+import type { SimEvent } from './sim/events';
 import {
   createInitialSimState,
   type GameMode,
@@ -335,6 +336,7 @@ interface HalfLightDebugApi {
   readonly audioEngine: AudioEngine;
   readonly levels: readonly LevelSlot[];
   readonly level: LevelDef;
+  /** Authored simulation currently on screen; null on shell/preview screens. */
   readonly sim: Sim | null;
   readonly activeSim: Sim | null;
   readonly state: GameState | SimState;
@@ -361,6 +363,10 @@ interface HalfLightDebugApi {
   release(key: string): this;
   sample(): KeyboardSample;
   startLevel(index: number): void;
+  /** Advance the authored sim one tick synchronously (verification aid). */
+  tickSim(frame?: Partial<InputFrame>): SimEvent[] | null;
+  /** Advance the authored sim N ticks synchronously (verification aid). */
+  stepSim(ticks?: number, frame?: Partial<InputFrame>): SimEvent[] | null;
   getState(): SimState;
   getGameState(): GameState;
   getHudState(): HudState;
@@ -961,6 +967,34 @@ function boot(): void {
     app?.setAttribute('data-postfx-fps', String(fx?.fps ?? 0));
   }
 
+  /**
+   * One authored-sim tick with the same presentation and audio reactions as
+   * the loop. Shared by the loop and the debug stepping helpers so a probe
+   * observes exactly what play observes.
+   */
+  function stepActiveSim(
+    frame: InputFrame | Partial<InputFrame>,
+  ): SimEvent[] | null {
+    if (!activeSim) return null;
+    const before = activeSim.mode;
+    const events = activeSim.tick(frame);
+    if (activeSim.mode !== before) {
+      // Presentation follows the sim's accepted swap, not the raw press: a
+      // cooldown-rejected press must not flip the palette.
+      setMode(activeSim.mode);
+      audio.toggleMode();
+    }
+    for (const event of events) {
+      audio.handleEvent(event);
+      if (event === 'SparkCollected') persistSparkProgress();
+      if (event === 'GoalReached') {
+        populateCompleteCard();
+        game.completeLevel();
+      }
+    }
+    return events;
+  }
+
   function tick(): void {
     const sample = keyboard.sampleAll();
     lastFrame = sample.frame;
@@ -986,22 +1020,7 @@ function boot(): void {
       resetCurrentLevel();
     }
     if (game.state === 'playing' && activeSim) {
-      const before = activeSim.mode;
-      const events = activeSim.tick(sample.frame);
-      if (activeSim.mode !== before) {
-        // Presentation follows the sim's accepted swap, not the raw press: a
-        // cooldown-rejected press must not flip the palette.
-        setMode(activeSim.mode);
-        audio.toggleMode();
-      }
-      for (const event of events) {
-        audio.handleEvent(event);
-        if (event === 'SparkCollected') persistSparkProgress();
-        if (event === 'GoalReached') {
-          populateCompleteCard();
-          game.completeLevel();
-        }
-      }
+      stepActiveSim(sample.frame);
     } else {
       if (
         game.state === 'title' ||
@@ -1051,6 +1070,7 @@ function boot(): void {
       get simState(): SimState {
         return currentSimState();
       },
+      /** Authored simulation currently on screen; null on shell/preview screens. */
       get sim(): Sim | null {
         return activeSim;
       },
@@ -1126,6 +1146,19 @@ function boot(): void {
       },
       startLevel(index: number): void {
         startLevel(index);
+      },
+      tickSim(frame: Partial<InputFrame> = {}): SimEvent[] | null {
+        return stepActiveSim(frame);
+      },
+      stepSim(ticks = 1, frame: Partial<InputFrame> = {}): SimEvent[] | null {
+        if (!activeSim) return null;
+        const count = Math.max(0, Math.trunc(ticks) || 0);
+        const events: SimEvent[] = [];
+        for (let index = 0; index < count; index += 1) {
+          events.push(...(stepActiveSim(frame) ?? []));
+        }
+        drawFrame();
+        return events;
       },
       getState(): SimState {
         return currentSimState();

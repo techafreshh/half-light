@@ -94,6 +94,9 @@ export function normalizeSimState(
     crumble.id = String(crumble.id ?? '');
     crumble.integrity = finiteOr(crumble.integrity, 1);
     crumble.collapsed = Boolean(crumble.collapsed);
+    crumble.triggered = Boolean(crumble.triggered);
+    crumble.elapsedTicks = Math.max(0, finiteOr(crumble.elapsedTicks, 0));
+    crumble.goneTicks = Math.max(0, finiteOr(crumble.goneTicks, 0));
   }
   world.enemies = clean<EnemyState>(world.enemies);
   for (const enemy of world.enemies) {
