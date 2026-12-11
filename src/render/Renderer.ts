@@ -862,9 +862,11 @@ export class Renderer {
   }
 
   private trailRampColor(ageSeconds: number): Color {
+    // Nearest half-second band, matching trailColorBanded: the ramp entry
+    // at each band centre is the exact canonical colour for that age.
     const banded = Math.min(
       TRAIL_RAMP_BANDS,
-      Math.max(0, Math.floor(ageSeconds * 2)),
+      Math.max(0, Math.round(ageSeconds * 2)),
     );
     return this.trailRamp[banded];
   }

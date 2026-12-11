@@ -77,19 +77,25 @@ test('trail colours hit mint when fresh and red at five seconds', () => {
 });
 
 test('rendered trail colours land on exact mint, violet and red bands', () => {
-  // Fresh history renders exact mint for a full half-second band, not a
-  // near-mint blend a pixel sampler cannot identify.
+  // Bands are centred on the canonical ages: fresh history renders exact
+  // mint around age zero, not a near-mint blend a pixel sampler cannot
+  // identify, and a five-second-old snapshot renders exact red.
   assert.equal(trailColorBanded(0), TRAIL_FRESH_COLOR);
-  assert.equal(trailColorBanded(0.49), TRAIL_FRESH_COLOR);
+  assert.equal(trailColorBanded(0.24), TRAIL_FRESH_COLOR);
   assert.equal(trailColorBanded(2.5), TRAIL_MID_COLOR);
-  assert.equal(trailColorBanded(2.99), TRAIL_MID_COLOR);
+  assert.equal(trailColorBanded(2.74), TRAIL_MID_COLOR);
   assert.equal(trailColorBanded(5), TRAIL_OLD_COLOR);
   assert.equal(trailColorBanded(6), TRAIL_OLD_COLOR);
   assert.equal(trailColorBanded(-1), TRAIL_FRESH_COLOR);
   assert.equal(trailColorBanded(Number.NaN), TRAIL_FRESH_COLOR);
-  // Between bands the rendered colour still follows the continuous ramp.
+  // The red band is centred on five seconds, so just shy of it the whole
+  // segment already reads as the red warning instead of a boundary vertex.
+  assert.equal(trailColorBanded(4.9), TRAIL_OLD_COLOR);
+  assert.equal(trailColorBanded(4.74), trailColor(4.5));
+  // Between band centres the rendered colour still follows the ramp.
   assert.equal(trailColorBanded(1), trailColor(1));
-  assert.equal(trailColorBanded(4.4), trailColor(4));
+  assert.equal(trailColorBanded(4.24), trailColor(4));
+  assert.equal(trailColorBanded(0.26), trailColor(0.5));
 });
 
 test('night trail stamps stay above the buffer floor', () => {
