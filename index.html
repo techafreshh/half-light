@@ -355,6 +355,37 @@
         color: #fff9ef;
       }
 
+      .level-hint {
+        position: absolute;
+        bottom: 1.5rem;
+        left: 50%;
+        padding: 0.4rem 0.95rem;
+        border: 1.5px solid color-mix(in srgb, var(--ink) 22%, transparent);
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--cream) 84%, transparent);
+        color: var(--ink);
+        font-size: 0.72rem;
+        font-weight: 750;
+        letter-spacing: 0.13em;
+        white-space: nowrap;
+        transform: translateX(-50%);
+        pointer-events: none;
+        backdrop-filter: blur(6px);
+      }
+
+      /* Shell-slot levels have no hint: an empty pill must not render. */
+      .level-hint:empty {
+        display: none;
+      }
+
+      .complete-stats {
+        margin: 0.15rem 0 0;
+        font-size: 0.82rem;
+        font-weight: 650;
+        letter-spacing: 0.06em;
+        color: color-mix(in srgb, var(--ink) 70%, var(--cream));
+      }
+
       .overlay {
         background: color-mix(in srgb, var(--ink) 58%, transparent);
         backdrop-filter: blur(3px);
@@ -496,6 +527,8 @@
           <button type="button" class="button hud-pause" data-game-action="pause">Pause</button>
         </section>
 
+        <div id="level-hint" class="level-hint" data-screen="playing" hidden></div>
+
         <section
           id="screen-pause"
           class="screen overlay pause-screen"
@@ -556,7 +589,8 @@
         >
           <p class="title-kicker">Day runs forward</p>
           <h2 id="complete-heading">Level complete</h2>
-          <p class="screen-subtitle">The world catches up when you stop moving.</p>
+          <p id="complete-narrative" class="screen-subtitle">The world catches up when you stop moving.</p>
+          <p id="complete-stats" class="complete-stats"></p>
           <div class="screen-actions">
             <button type="button" class="button" data-game-action="next">Next</button>
             <button type="button" class="button button-quiet" data-game-action="restart">Replay</button>

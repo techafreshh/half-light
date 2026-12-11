@@ -7,6 +7,7 @@ import {
   type KeyboardSample,
 } from './input/Keyboard';
 import { IDLE_INPUT_FRAME, type InputFrame } from './input/InputFrame';
+import { LEVEL_REGISTRY, getLevelEntry } from './levels/index';
 import type { LevelDef } from './levels/types';
 import {
   DAY_PALETTE,
@@ -27,6 +28,7 @@ import {
 } from './render/Palette';
 import { Renderer, type RendererDebugInfo } from './render/Renderer';
 import type { PostFx, PostFxDebugState } from './render/PostFx';
+import { Sim } from './sim/Sim';
 import {
   createInitialSimState,
   type GameMode,
@@ -41,22 +43,12 @@ interface LevelSlot {
 }
 
 /**
- * Shell-only level slots. The real LevelDef modules replace these names as
- * content lands; the grid and continue button need stable ids now so progress
- * can be saved from the complete screen.
+ * Shell-only level slots derived from the ordered registry. Ids and names are
+ * canonical there; the grid and progress saves keep this { id, name } shape.
  */
-const LEVEL_SLOTS: readonly LevelSlot[] = [
-  { id: 'level-01-swap', name: 'Swap' },
-  { id: 'level-02-momentum', name: 'Momentum' },
-  { id: 'level-03-the-elevator', name: 'The elevator' },
-  { id: 'level-04-the-stalker', name: 'The stalker' },
-  { id: 'level-05-the-bridge', name: 'The bridge' },
-  { id: 'level-06-the-cannon', name: 'The cannon' },
-  { id: 'level-07-the-window', name: 'The window' },
-  { id: 'level-08-the-chain', name: 'The chain' },
-  { id: 'level-09-the-knot', name: 'The knot' },
-  { id: 'level-10-the-finale', name: 'The finale' },
-];
+const LEVEL_SLOTS: readonly LevelSlot[] = LEVEL_REGISTRY.map(
+  ({ id, name }) => ({ id, name }),
+);
 
 /**
  * The render lap owns no simulation. This preview keeps the camera, wisp,
@@ -126,6 +118,8 @@ const PREVIEW_LEVEL: LevelDef = {
 const PREVIEW_RUN_SPEED = 5.5;
 const PREVIEW_JUMP_SPEED = 9;
 const PREVIEW_GRAVITY = 26;
+const DEFAULT_COMPLETE_NARRATIVE =
+  'The world catches up when you stop moving.';
 
 interface PreviewInput {
   /** Ticks a jump press stays buffered, so a tap shorter than a frame lands. */
@@ -291,6 +285,7 @@ function drawFallback(
   canvas: HTMLCanvasElement,
   mode: GameMode,
   state: SimState,
+  spawnX: number = PREVIEW_LEVEL.spawn.x,
 ): void {
   const width = Math.max(1, canvas.clientWidth || window.innerWidth);
   const height = Math.max(1, canvas.clientHeight || window.innerHeight);
@@ -312,7 +307,7 @@ function drawFallback(
   context.strokeRect(width / 2 - tile * 4, height * 0.62, tile * 8, tile * 0.5);
 
   const player = state.persistent.player;
-  const wispX = width / 2 + (player.x - PREVIEW_LEVEL.spawn.x) * tile;
+  const wispX = width / 2 + (player.x - spawnX) * tile;
   const wispY = height * 0.55;
   context.beginPath();
   context.arc(wispX, wispY, tile * 0.32, 0, Math.PI * 2);
@@ -335,6 +330,7 @@ interface HalfLightDebugApi {
   readonly audio: AudioEngine;
   readonly audioEngine: AudioEngine;
   readonly levels: readonly LevelSlot[];
+  readonly level: LevelDef;
   readonly state: GameState | SimState;
   readonly simState: SimState;
   readonly renderState: SimState;
@@ -468,6 +464,17 @@ function boot(): void {
   const previewInput: PreviewInput = { jumpBufferTicks: 0 };
 
   let simState = createPreviewState(PREVIEW_LEVEL, readInitialMode());
+  // A real authored level runs through Sim; shell slots keep the preview.
+  let activeSim: Sim | null = null;
+  let activeDef: LevelDef | null = null;
+  const currentSimState = (): SimState => activeSim?.state ?? simState;
+  const hintElement = document.querySelector<HTMLElement>('#level-hint');
+  const completeStats = document.querySelector<HTMLElement>('#complete-stats');
+  const completeNarrative =
+    document.querySelector<HTMLElement>('#complete-narrative');
+  const setHint = (text: string): void => {
+    if (hintElement) hintElement.textContent = text;
+  };
   let renderer: Renderer | null = null;
   try {
     renderer = new Renderer(canvas, {
@@ -485,11 +492,19 @@ function boot(): void {
   }
 
   const background = (): string =>
-    renderer?.getBackgroundHex() ?? getPalette(simState.mode).background;
+    renderer?.getBackgroundHex() ??
+    getPalette(currentSimState().mode).background;
 
   const drawFrame = (alpha = 0, deltaSeconds?: number): void => {
-    if (renderer) renderer.render(simState, alpha, deltaSeconds);
-    else drawFallback(canvas, simState.mode, simState);
+    const state = currentSimState();
+    if (renderer) renderer.render(state, alpha, deltaSeconds);
+    else
+      drawFallback(
+        canvas,
+        state.mode,
+        state,
+        (activeDef ?? PREVIEW_LEVEL).spawn.x,
+      );
   };
 
   function currentPostFxEnabled(): boolean {
@@ -549,6 +564,7 @@ function boot(): void {
 
   const setMode = (mode: GameMode): GameMode => {
     simState.mode = mode;
+    activeSim?.setMode(mode);
     renderer?.setMode(mode);
     syncModePresentation(mode);
     drawFrame();
@@ -642,7 +658,46 @@ function boot(): void {
     app?.setAttribute('data-state', state);
     document.body.dataset.gameState = state;
     document.documentElement.dataset.gameState = state;
-    if (state === 'complete') recordCompletion();
+    if (state === 'complete') {
+      populateCompleteCard();
+      recordCompletion();
+    }
+    // The grid and title are shell surfaces: drop the level so their backdrop
+    // and debug state come from the preview instead of a frozen run.
+    if (state === 'grid' || state === 'title' || state === 'epilogue') {
+      exitActiveLevel();
+    }
+  }
+
+  function populateCompleteCard(): void {
+    if (!activeSim || !activeDef) return;
+    const persistent = activeSim.state.persistent;
+    const totalSeconds = Math.max(
+      0,
+      Math.floor(persistent.timerTicks / 60),
+    );
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = String(totalSeconds % 60).padStart(2, '0');
+    if (completeStats) {
+      completeStats.textContent =
+        `Time ${minutes}:${seconds} · Deaths ${persistent.deaths} · ` +
+        `Sparks ${persistent.collectedSparks.length}/${activeDef.sparks.length}`;
+    }
+    if (completeNarrative) {
+      completeNarrative.textContent =
+        activeDef.narrativeAfter ?? DEFAULT_COMPLETE_NARRATIVE;
+    }
+  }
+
+  function exitActiveLevel(): void {
+    if (!activeSim && !activeDef) return;
+    activeSim = null;
+    activeDef = null;
+    setHint('');
+    if (completeNarrative) {
+      completeNarrative.textContent = DEFAULT_COMPLETE_NARRATIVE;
+    }
+    resetPreview('day');
   }
 
   function recordCompletion(): void {
@@ -698,14 +753,49 @@ function boot(): void {
     gridElement.replaceChildren(fragment);
   }
 
+  function resetCurrentLevel(): void {
+    if (activeSim && activeDef) {
+      activeSim = new Sim(activeDef, {
+        assist: saveStore.loadSettings().assist,
+      });
+      renderer?.setLevel(activeDef);
+      setMode('day');
+      return;
+    }
+    resetPreview();
+  }
+
   function startLevel(index: number): void {
     const safe = Math.min(
       Math.max(0, Math.trunc(index) || 0),
       LEVEL_SLOTS.length - 1,
     );
+    const entry = getLevelEntry(safe + 1);
     audio.setMode('day', { playSfx: false });
+    previewInput.jumpBufferTicks = 0;
+    activeSim = null;
+    activeDef = null;
+    if (entry?.def) {
+      activeDef = entry.def;
+      activeSim = new Sim(entry.def, {
+        assist: saveStore.loadSettings().assist,
+      });
+      // The preview mirror stays on Day so shell backdrops never inherit Night.
+      simState.mode = 'day';
+      renderer?.setLevel(entry.def);
+      renderer?.setMode('day');
+      setHint(entry.def.hints?.[0]?.text ?? '');
+      syncModePresentation('day');
+      if (completeNarrative) {
+        completeNarrative.textContent =
+          entry.def.narrativeAfter ?? DEFAULT_COMPLETE_NARRATIVE;
+      }
+    } else {
+      setHint('');
+      resetPreview('day');
+    }
     game.start(safe);
-    if (game.isPlaying) resetPreview('day');
+    drawFrame();
   }
 
   function handleGameAction(
@@ -732,7 +822,7 @@ function boot(): void {
         break;
       case 'restart':
         game.restart();
-        resetPreview();
+        resetCurrentLevel();
         break;
       case 'mute':
         audio.toggleMuted();
@@ -747,7 +837,11 @@ function boot(): void {
         game.completeLevel();
         break;
       case 'next':
-        game.next();
+        if (game.levelIndex < LEVEL_SLOTS.length - 1) {
+          startLevel(game.levelIndex + 1);
+        } else {
+          game.next();
+        }
         break;
       case 'epilogue':
         game.showEpilogue();
@@ -779,7 +873,7 @@ function boot(): void {
         pausePressed: sample.pausePressed,
         restartPressed: sample.restartPressed,
         recentFrames: history,
-        mode: simState.mode,
+        mode: currentSimState().mode,
         background: background(),
         webgl: renderer !== null,
         postFx: renderer?.postFx.getState() ?? null,
@@ -810,9 +904,11 @@ function boot(): void {
     history.push(sample.frame);
     if (history.length > 240) history.shift();
     if (sample.frame.jumpPressed) previewInput.jumpBufferTicks = 9;
-    // Swap is a render-layer verb until the sim owns it: flipping the palette
-    // and wisp accent must be immediate and visible from every shell screen.
-    if (sample.frame.swapPressed) setMode(simState.mode === 'day' ? 'night' : 'day');
+    // A shell preview has no sim, so swap stays a render-layer verb there;
+    // an authored level's mode is owned by Sim and must not be double-toggled.
+    if (!activeSim && sample.frame.swapPressed) {
+      setMode(simState.mode === 'day' ? 'night' : 'day');
+    }
     game.handleInput(sample.frame, {
       pausePressed: sample.pausePressed,
       restartPressed: sample.restartPressed,
@@ -823,21 +919,39 @@ function boot(): void {
         game.state === 'paused' ||
         game.state === 'complete')
     ) {
-      resetPreview();
+      resetCurrentLevel();
     }
-    if (
-      game.state === 'title' ||
-      game.state === 'grid' ||
-      game.state === 'playing'
-    ) {
-      stepPreview(simState, PREVIEW_LEVEL, sample.frame, previewInput, 1 / 60);
-    }
-    // Swap is a world toggle, not a character action: it flips the loop on
-    // every screen (the title screen advertises SHIFT / X), while jump
-    // stays a playing-only sound.
-    if (sample.frame.swapPressed) audio.toggleMode();
-    if (game.state === 'playing' && sample.frame.jumpPressed) {
-      audio.play('jump');
+    if (game.state === 'playing' && activeSim) {
+      const before = activeSim.mode;
+      const events = activeSim.tick(sample.frame);
+      if (activeSim.mode !== before) {
+        // Presentation follows the sim's accepted swap, not the raw press: a
+        // cooldown-rejected press must not flip the palette.
+        setMode(activeSim.mode);
+        audio.toggleMode();
+      }
+      for (const event of events) {
+        audio.handleEvent(event);
+        if (event === 'GoalReached') {
+          populateCompleteCard();
+          game.completeLevel();
+        }
+      }
+    } else {
+      if (
+        game.state === 'title' ||
+        game.state === 'grid' ||
+        game.state === 'playing'
+      ) {
+        stepPreview(simState, PREVIEW_LEVEL, sample.frame, previewInput, 1 / 60);
+      }
+      // Swap is a world toggle, not a character action: it flips the loop on
+      // every preview screen (the title screen advertises SHIFT / X), while
+      // jump stays a playing-only sound.
+      if (sample.frame.swapPressed) audio.toggleMode();
+      if (game.state === 'playing' && sample.frame.jumpPressed) {
+        audio.play('jump');
+      }
     }
     updateDebug(sample);
   }
@@ -850,14 +964,17 @@ function boot(): void {
       audio,
       audioEngine: audio,
       levels: LEVEL_SLOTS,
+      get level(): LevelDef {
+        return activeDef ?? PREVIEW_LEVEL;
+      },
       get state(): GameState | SimState {
-        return stateFocus === 'game' ? game.state : simState;
+        return stateFocus === 'game' ? game.state : currentSimState();
       },
       get simState(): SimState {
-        return simState;
+        return currentSimState();
       },
       get renderState(): SimState {
-        return simState;
+        return currentSimState();
       },
       get tick(): number {
         return tickCount;
@@ -927,7 +1044,7 @@ function boot(): void {
         startLevel(index);
       },
       getState(): SimState {
-        return simState;
+        return currentSimState();
       },
       getGameState(): GameState {
         return game.state;
@@ -943,7 +1060,9 @@ function boot(): void {
       },
       setMode,
       toggleMode(): GameMode {
-        return setMode(simState.mode === 'day' ? 'night' : 'day');
+        return setMode(
+          currentSimState().mode === 'day' ? 'night' : 'day',
+        );
       },
       getPostFx(): PostFx | null {
         return renderer?.postFx ?? null;
@@ -967,6 +1086,10 @@ function boot(): void {
         return renderer?.postFx.debugForceFps(fps, seconds) ?? false;
       },
       setPlayer(x: number, y: number): void {
+        if (activeSim) {
+          activeSim.setPlayer({ x, y });
+          return;
+        }
         simState.persistent.player.x = x;
         simState.persistent.player.y = y;
       },
@@ -977,10 +1100,10 @@ function boot(): void {
         day: DAY_PALETTE,
         night: NIGHT_PALETTE,
         get current() {
-          return getPalette(simState.mode);
+          return getPalette(currentSimState().mode);
         },
         get background() {
-          return getPalette(simState.mode).background;
+          return getPalette(currentSimState().mode).background;
         },
         get: getPalette,
       },
@@ -1101,7 +1224,15 @@ function boot(): void {
     render: drawFrame,
     resize: (width, height, pixelRatio) => {
       if (renderer) renderer.resize(width, height, pixelRatio);
-      else drawFallback(canvas, simState.mode, simState);
+      else {
+        const state = currentSimState();
+        drawFallback(
+          canvas,
+          state.mode,
+          state,
+          (activeDef ?? PREVIEW_LEVEL).spawn.x,
+        );
+      }
     },
   });
 }
