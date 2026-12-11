@@ -445,6 +445,9 @@ function startPreview(canvas: HTMLCanvasElement): void {
     state.mode = mode;
     renderer.setMode(mode);
     syncModePresentation(mode);
+    // Repaint now as well as next frame: a swap is a discrete visual event and
+    // the canvas should never show the previous palette after the call returns.
+    renderer.render(state);
     return mode;
   };
 
