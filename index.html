@@ -373,6 +373,11 @@
         backdrop-filter: blur(6px);
       }
 
+      /* Shell-slot levels have no hint: an empty pill must not render. */
+      .level-hint:empty {
+        display: none;
+      }
+
       .complete-stats {
         margin: 0.15rem 0 0;
         font-size: 0.82rem;
