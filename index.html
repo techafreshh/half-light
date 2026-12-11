@@ -148,6 +148,32 @@
         width: 100%;
       }
 
+      .volume-control {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        width: 100%;
+        padding: 0 0.2rem;
+        font-size: 0.72rem;
+        font-weight: 750;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: color-mix(in srgb, var(--ink) 72%, var(--cream));
+        pointer-events: auto;
+      }
+
+      .volume-control input[type="range"] {
+        flex: 1;
+        min-width: 0;
+        accent-color: var(--coral);
+        cursor: pointer;
+      }
+
+      .title-volume {
+        width: min(20rem, 80vw);
+        margin-top: 0.9rem;
+      }
+
       .button {
         appearance: none;
         border: 2px solid var(--ink);
@@ -317,9 +343,16 @@
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 40%, transparent);
       }
 
-      .hud-pause {
+      .hud-pause,
+      .hud-mute {
         padding: 0.34rem 0.85rem;
         font-size: 0.72rem;
+      }
+
+      .hud-mute[aria-pressed="true"] {
+        background: var(--coral);
+        border-color: var(--coral);
+        color: #fff9ef;
       }
 
       .overlay {
@@ -398,7 +431,29 @@
           <div class="title-actions">
             <button type="button" class="button" data-title-action="continue">Continue</button>
             <button type="button" class="button button-quiet" data-title-action="grid">Grid</button>
+            <button
+              type="button"
+              class="button button-quiet"
+              data-game-action="mute"
+              data-audio-action="mute"
+              aria-pressed="false"
+              aria-label="Mute audio"
+            >
+              Mute
+            </button>
           </div>
+          <label class="volume-control title-volume" for="title-audio-volume">
+            <span>Volume</span>
+            <input
+              id="title-audio-volume"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value="1"
+              data-audio-volume
+            />
+          </label>
         </section>
 
         <section
@@ -418,6 +473,16 @@
 
         <section id="screen-playing" class="hud" data-screen="playing" aria-label="Playing" hidden>
           <div class="hud-status"><span class="hud-dot" aria-hidden="true"></span><span>Playing</span></div>
+          <button
+            type="button"
+            class="button button-quiet hud-mute"
+            data-game-action="mute"
+            data-audio-action="mute"
+            aria-pressed="false"
+            aria-label="Mute audio"
+          >
+            Mute
+          </button>
           <button type="button" class="button hud-pause" data-game-action="pause">Pause</button>
         </section>
 
@@ -436,6 +501,27 @@
             <div class="screen-actions column">
               <button type="button" class="button" data-game-action="resume">Resume</button>
               <button type="button" class="button button-quiet" data-game-action="restart">Restart</button>
+              <button
+                type="button"
+                class="button button-quiet"
+                data-game-action="mute"
+                data-audio-action="mute"
+                aria-pressed="false"
+              >
+                Mute audio
+              </button>
+              <label class="volume-control" for="audio-volume">
+                <span>Volume</span>
+                <input
+                  id="audio-volume"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value="1"
+                  data-audio-volume
+                />
+              </label>
               <button type="button" class="button button-quiet" data-game-action="quit">Quit to Grid</button>
             </div>
           </div>

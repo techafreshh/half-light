@@ -1,3 +1,4 @@
+import { AudioEngine, createWebAudioContext } from './audio/AudioEngine';
 import { Game, type GameState } from './game/Game';
 import { startLoop } from './game/Loop';
 import {
@@ -330,6 +331,8 @@ interface HalfLightDebugApi {
   readonly game: Game;
   readonly keyboard: Keyboard;
   readonly title: Title;
+  readonly audio: AudioEngine;
+  readonly audioEngine: AudioEngine;
   readonly levels: readonly LevelSlot[];
   readonly state: GameState | SimState;
   readonly simState: SimState;
@@ -434,6 +437,10 @@ function boot(): void {
     document.querySelectorAll<HTMLElement>('[data-screen]'),
   );
   const saveStore = new SaveStore();
+  const audio = new AudioEngine({
+    context: createWebAudioContext(),
+    storage: saveStore,
+  });
   let progress = saveStore.loadProgress();
   let tickCount = 0;
   let lastFrame: InputFrame = { ...IDLE_INPUT_FRAME };
@@ -494,6 +501,36 @@ function boot(): void {
       }
     },
   });
+
+  function updateAudioUi(): void {
+    const state = audio.debugState();
+    app?.setAttribute('data-audio-mode', state.mode);
+    app?.setAttribute('data-audio-muted', String(state.muted));
+    app?.setAttribute('data-audio-volume', String(state.volume));
+    app?.setAttribute('data-audio-started', String(state.loopStarted));
+    app?.setAttribute('data-audio-unlocked', String(state.unlocked));
+    const muteButtons = document.querySelectorAll<HTMLElement>(
+      '[data-game-action="mute"]',
+    );
+    for (const muteButton of muteButtons) {
+      // Preserve each button's own wording (HUD "Mute" vs pause "Mute audio").
+      const verb = /audio/i.test(muteButton.textContent ?? '') ? ' audio' : '';
+      muteButton.textContent = `${state.muted ? 'Unmute' : 'Mute'}${verb}`;
+      muteButton.setAttribute('aria-pressed', String(state.muted));
+      muteButton.setAttribute(
+        'aria-label',
+        state.muted ? 'Unmute audio' : 'Mute audio',
+      );
+    }
+    // Input-scoped: #app also carries a data-audio-volume state attribute.
+    for (const volume of document.querySelectorAll<HTMLInputElement>(
+      'input[data-audio-volume]',
+    )) {
+      if (Number(volume.value) !== state.volume) {
+        volume.value = String(state.volume);
+      }
+    }
+  }
 
   function screenVisible(name: string | undefined, state: GameState): boolean {
     if (!name) return false;
@@ -572,6 +609,7 @@ function boot(): void {
       Math.max(0, Math.trunc(index) || 0),
       LEVEL_SLOTS.length - 1,
     );
+    audio.setMode('day', { playSfx: false });
     game.start(safe);
     if (game.isPlaying) resetPreview('day');
   }
@@ -602,6 +640,10 @@ function boot(): void {
         game.restart();
         resetPreview();
         break;
+      case 'mute':
+        audio.toggleMuted();
+        updateAudioUi();
+        break;
       case 'complete':
         game.completeLevel();
         break;
@@ -626,6 +668,7 @@ function boot(): void {
   }
 
   function updateDebug(sample: KeyboardSample): void {
+    const audioState = audio.debugState();
     const debugElement = document.querySelector<HTMLElement>('#game-debug');
     if (debugElement) {
       // Keep the whole capped history so a one-tick tap (e.g. a quick
@@ -640,6 +683,7 @@ function boot(): void {
         mode: simState.mode,
         background: background(),
         webgl: renderer !== null,
+        audio: audioState,
       });
     }
     app?.setAttribute('data-tick', String(tickCount));
@@ -648,6 +692,11 @@ function boot(): void {
     app?.setAttribute('data-jump-pressed', String(sample.frame.jumpPressed));
     app?.setAttribute('data-jump-held', String(sample.frame.jumpHeld));
     app?.setAttribute('data-swap-pressed', String(sample.frame.swapPressed));
+    app?.setAttribute('data-audio-mode', audioState.mode);
+    app?.setAttribute('data-audio-muted', String(audioState.muted));
+    app?.setAttribute('data-audio-volume', String(audioState.volume));
+    app?.setAttribute('data-audio-started', String(audioState.loopStarted));
+    app?.setAttribute('data-audio-unlocked', String(audioState.unlocked));
   }
 
   function tick(): void {
@@ -679,6 +728,13 @@ function boot(): void {
     ) {
       stepPreview(simState, PREVIEW_LEVEL, sample.frame, previewInput, 1 / 60);
     }
+    // Swap is a world toggle, not a character action: it flips the loop on
+    // every screen (the title screen advertises SHIFT / X), while jump
+    // stays a playing-only sound.
+    if (sample.frame.swapPressed) audio.toggleMode();
+    if (game.state === 'playing' && sample.frame.jumpPressed) {
+      audio.play('jump');
+    }
     updateDebug(sample);
   }
 
@@ -687,6 +743,8 @@ function boot(): void {
       game,
       keyboard,
       title,
+      audio,
+      audioEngine: audio,
       levels: LEVEL_SLOTS,
       get state(): GameState | SimState {
         return stateFocus === 'game' ? game.state : simState;
@@ -832,6 +890,20 @@ function boot(): void {
   });
 
   const debugWindow = window as DebugWindow;
+  document.addEventListener('input', (event) => {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== 'function') return;
+    const slider = target.closest<HTMLInputElement>('[data-audio-volume]');
+    if (slider) audio.setVolume(Number(slider.value));
+  });
+
+  const unlockAudio = (): void => {
+    if (!audio.isUnlocked) audio.unlock();
+    audio.start();
+  };
+  document.addEventListener('pointerdown', unlockAudio, true);
+  document.addEventListener('keydown', unlockAudio, true);
+  audio.subscribe(() => updateAudioUi());
   const globals = globalThis as unknown as Record<string, unknown>;
   globals.halfLight = shellApi;
   globals.__halfLight = rendererApi;
@@ -856,12 +928,18 @@ function boot(): void {
   globals.renderer = renderer;
   globals.scene = renderer?.scene ?? null;
   globals.camera = renderer?.camera ?? null;
+  globals.audio = audio;
+  globals.__audio = audio;
+  globals.__audioEngine = audio;
+  globals.halfLightAudio = audio;
+  globals.halfLightAudioEngine = audio;
   debugWindow.__halfLight = rendererApi;
   debugWindow.__HALF_LIGHT__ = rendererApi;
   debugWindow.halfLight = shellApi;
 
   renderGrid();
   syncScreens();
+  updateAudioUi();
   drawFrame();
 
   startLoop(canvas, {
