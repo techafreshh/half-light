@@ -211,6 +211,9 @@ function syncModePresentation(mode: GameMode): void {
   document.documentElement.dataset.background = palette.background;
   document.body.dataset.mode = mode;
   document.body.style.background = palette.background;
+  document
+    .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    ?.setAttribute('content', palette.background);
 }
 
 interface HalfLightDebugApi {
