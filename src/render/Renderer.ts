@@ -297,7 +297,12 @@ export class Renderer {
     // renderer writing back into the SimState it was handed.
     if (state.mode !== this.lastStateMode) {
       this.lastStateMode = state.mode;
-      if (state.mode !== this.mode) this.applyMode(state.mode);
+      if (state.mode !== this.mode) {
+        this.applyMode(state.mode);
+        // The opening palette is not a swap; only a later mode change fires
+        // the afterimage.
+        if (this.frameCount > 0) this.postFx.triggerAfterimage();
+      }
     }
     this.syncStaticVisibility();
     this.recordTrail(state);
@@ -315,6 +320,9 @@ export class Renderer {
     if (mode === this.mode) return this.mode;
     this.applyMode(mode);
     this.syncStaticVisibility();
+    // Loading straight into Night is not a swap; a mode change after the
+    // first presented frame is.
+    if (this.frameCount > 0) this.postFx.triggerAfterimage();
     // A mode swap is a discrete visual event; repaint before returning so the
     // canvas never shows the previous palette after the call.
     this.postFx.update(0);
@@ -500,9 +508,6 @@ export class Renderer {
       rootStyle.setProperty('--accent', this.palette.accent);
       rootStyle.setProperty('--text', this.palette.text);
     }
-    // Every palette change is a swap: fire the afterimage before this frame
-    // paints so the effect starts on the same frame as the inversion.
-    this.postFx.onModeChange(mode);
   }
 
   /**

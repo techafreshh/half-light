@@ -507,6 +507,7 @@ function boot(): void {
           ? 'auto-off'
           : 'on'
         : 'off';
+      button.dataset.postfxAuto = String(autoDisabled);
       button.setAttribute('aria-pressed', String(enabled));
       button.setAttribute(
         'aria-label',
