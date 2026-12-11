@@ -60,6 +60,16 @@ test('unlockedTo 3 locks tiles 4-10 and keeps stored sparks on tile 1', () => {
     assert.equal(tile.meta, 'Locked');
     assert.equal(tile.assist, false);
   }
+
+  // Older saves used level-01 shorthand; the grid still resolves it.
+  const shortKeys = buildLevelGridTiles({
+    progress: { unlockedTo: 1, completed: ['level-01'] },
+    sparks: { 'level-01': 1 },
+    best: { '1': { timeMs: 1000, deaths: 1, assist: false } },
+  });
+  assert.equal(shortKeys[0].sparksLabel, 'Sparks 1/3');
+  assert.equal(shortKeys[0].deathsLabel, 'Deaths 1');
+  assert.equal(shortKeys[0].meta, 'Completed');
 });
 
 test('grid markup and formatting expose the lock, spark and PB contract', () => {

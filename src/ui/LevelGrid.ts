@@ -87,6 +87,25 @@ export function sparkCountLabel(count: number): string {
   return `${safe}/${LEVEL_SPARKS_PER_LEVEL}`;
 }
 
+/** Accept the registry id plus the short level-01 / 1 save keys older data used. */
+function levelKeys(level: LevelGridLevel): string[] {
+  return [level.id, `level-${pad(level.level)}`, String(level.level)];
+}
+
+function levelValue<T>(
+  record: Readonly<Record<string, T>>,
+  level: LevelGridLevel,
+): T | undefined {
+  for (const key of levelKeys(level)) {
+    if (key in record) return record[key];
+  }
+  return undefined;
+}
+
+function isLevelCompleted(completed: readonly string[], level: LevelGridLevel): boolean {
+  return levelKeys(level).some((key) => completed.includes(key));
+}
+
 export function buildLevelGridTiles(data: LevelGridData = {}): LevelGridTile[] {
   const levels = data.levels ?? LEVEL_GRID_LEVELS;
   const progress = data.progress ?? { unlockedTo: 1, completed: [] };
@@ -99,10 +118,10 @@ export function buildLevelGridTiles(data: LevelGridData = {}): LevelGridTile[] {
 
   return levels.map((level, index) => {
     const locked = level.level > unlockedTo;
-    const completed = progress.completed.includes(level.id);
+    const completed = isLevelCompleted(progress.completed, level);
     const sparkTotal = LEVEL_SPARKS_PER_LEVEL;
-    const sparksCollected = sparkCount(sparks[level.id]);
-    const entry = best[level.id];
+    const sparksCollected = sparkCount(levelValue(sparks, level));
+    const entry = levelValue(best, level);
     const bestTimeMs = entry ? nonNegativeInteger(entry.timeMs) : null;
     const deaths = entry ? nonNegativeInteger(entry.deaths) : null;
     // A PB made with Assist stays flagged; an active Assist setting also

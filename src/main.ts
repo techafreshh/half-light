@@ -704,6 +704,7 @@ function boot(): void {
   const title = new Title({
     onAction: (action: TitleAction) => {
       if (action === 'continue') {
+        progress = saveStore.loadProgress();
         startLevel(progress.unlockedTo - 1);
       } else {
         game.openGrid();
@@ -932,6 +933,7 @@ function boot(): void {
   ): void {
     switch (action) {
       case 'continue':
+        progress = saveStore.loadProgress();
         startLevel(progress.unlockedTo - 1);
         break;
       case 'start-level': {
