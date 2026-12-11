@@ -207,7 +207,10 @@ function syncModePresentation(mode: GameMode): void {
   const palette = getPalette(mode);
   document.documentElement.dataset.mode = mode;
   document.documentElement.dataset.background = palette.background;
+  document.documentElement.style.background = palette.background;
+  document.documentElement.style.colorScheme = mode === 'night' ? 'dark' : 'light';
   document.body.dataset.mode = mode;
+  document.body.dataset.background = palette.background;
   document.body.style.background = palette.background;
   document
     .querySelector<HTMLMetaElement>('meta[name="theme-color"]')

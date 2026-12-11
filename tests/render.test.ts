@@ -31,6 +31,9 @@ test('Day and Night backgrounds are the canonical sampled hexes', () => {
   assert.equal(NIGHT_PALETTE.background, '#0B1026');
   assert.equal(DAY_PALETTE.bg, DAY_PALETTE.background);
   assert.equal(NIGHT_PALETTE.bg, NIGHT_PALETTE.background);
+  // Day is cream/coral, Night is navy/mint; solid is the primary shape colour.
+  assert.equal(DAY_PALETTE.solid, '#EF7D65');
+  assert.equal(NIGHT_PALETTE.solid, '#7DF9D4');
   assert.equal(DAY, DAY_PALETTE);
   assert.equal(NIGHT, NIGHT_PALETTE);
   assert.equal(PALETTES.day, DAY_PALETTE);
