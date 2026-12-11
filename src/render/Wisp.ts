@@ -64,10 +64,14 @@ export class Wisp {
       depthWrite: false,
       blending: AdditiveBlending,
     });
+    // Ring, core and outline render at full opacity after the additive glow
+    // (see renderOrder below): the wisp's accent inversion must read as the
+    // exact palette accent at a sampled pixel, not a blend over whatever
+    // happens to sit behind the wisp. The glow itself stays translucent.
     this.ringMaterial = new MeshBasicMaterial({
       color: palette.accent,
       transparent: true,
-      opacity: 0.9,
+      opacity: 1,
       depthWrite: false,
     });
     this.coreMaterial = new MeshBasicMaterial({
@@ -78,7 +82,7 @@ export class Wisp {
     this.outlineMaterial = new MeshBasicMaterial({
       color: palette.outline,
       transparent: true,
-      opacity: 0.95,
+      opacity: 1,
     });
 
     this.glow = new Mesh(new CircleGeometry(0.74, 48), this.glowMaterial);
@@ -89,6 +93,12 @@ export class Wisp {
     this.ring.position.z = 0.01;
     this.coreOutline.position.z = 0.02;
     this.core.position.z = 0.03;
+    // Transparent objects paint back-to-front; pin the glow first so its
+    // additive wash never tints the ring or core drawn over it.
+    this.glow.renderOrder = 0;
+    this.ring.renderOrder = 2;
+    this.coreOutline.renderOrder = 2;
+    this.core.renderOrder = 3;
     this.group.add(this.glow, this.ring, this.coreOutline, this.core);
     this.setMode('day', palette, true);
   }

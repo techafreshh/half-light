@@ -178,6 +178,14 @@ test('wisp inverts its accent on swap and stretches while airborne', () => {
   const ringColor = (): string =>
     `#${(ring.material as MeshBasicMaterial).color.getHexString().toUpperCase()}`;
   assert.equal(ringColor(), DAY_PALETTE.accent);
+  // The accent must land on a sampled pixel unblended: full-opacity ring
+  // and core drawn after the additive glow.
+  const ringMaterial = ring.material as MeshBasicMaterial;
+  assert.equal(ringMaterial.opacity, 1);
+  assert.ok(ring.renderOrder > wisp.group.children[0].renderOrder);
+  const core = wisp.group.children[3] as Mesh;
+  assert.equal((core.material as MeshBasicMaterial).opacity, 1);
+  assert.ok(core.renderOrder > ring.renderOrder);
 
   wisp.setMode('night', NIGHT_PALETTE, true);
   assert.equal(wisp.currentMode, 'night');

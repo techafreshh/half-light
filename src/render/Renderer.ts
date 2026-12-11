@@ -58,7 +58,7 @@ interface TrailNode {
 const MAX_TRAIL_POINTS_PER_SERIES = 120;
 const MAX_TRAIL_VERTICES = 8192;
 /** Half thickness of a trail ribbon in tile units. */
-const TRAIL_HALF_WIDTH_TILES = 0.055;
+const TRAIL_HALF_WIDTH_TILES = 0.085;
 const TRAIL_RAMP_STEPS = 64;
 
 export interface RendererOptions {
@@ -197,6 +197,7 @@ export class Renderer {
     );
     canvas.dataset.mode = this.mode;
     canvas.dataset.background = this.palette.background;
+    canvas.style.background = this.palette.background;
     if (options.level) this.setLevel(options.level);
   }
 
@@ -393,6 +394,7 @@ export class Renderer {
     this.refreshPool(this.sparkVisuals, 'spark');
     this.canvas.dataset.mode = mode;
     this.canvas.dataset.background = this.palette.background;
+    this.canvas.style.background = this.palette.background;
   }
 
   private updateCamera(state: SimState): void {
@@ -727,7 +729,7 @@ export class Renderer {
           const at = (vertex + corner) * 3;
           this.trailPositions[at] = quad[corner * 2];
           this.trailPositions[at + 1] = quad[corner * 2 + 1];
-          this.trailPositions[at + 2] = 0.1;
+          this.trailPositions[at + 2] = 0.32;
           const color = endpointColors[corner];
           this.trailColors[at] = color.r;
           this.trailColors[at + 1] = color.g;

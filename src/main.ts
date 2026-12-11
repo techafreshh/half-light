@@ -220,6 +220,12 @@ function syncModePresentation(mode: GameMode): void {
     app.dataset.background = palette.background;
     app.style.background = palette.background;
   }
+  const game = document.querySelector<HTMLElement>('#game');
+  if (game) {
+    game.dataset.mode = mode;
+    game.dataset.background = palette.background;
+    game.style.background = palette.background;
+  }
   document
     .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
     ?.setAttribute('content', palette.background);
@@ -455,21 +461,33 @@ function startPreview(canvas: HTMLCanvasElement): void {
   renderer.render(state);
   publishDebug(createDebugApi(renderer, state, setMode));
 
-  window.addEventListener('keydown', (event) => {
-    const actions = inputActionsForKey(event.code, event.key);
-    if (actions.includes('swap')) {
-      event.preventDefault();
-      if (!event.repeat) setMode(state.mode === 'day' ? 'night' : 'day');
-      return;
-    }
-    if (actions.length > 0) event.preventDefault();
-    for (const action of actions) input.keys.add(action);
-  });
-  window.addEventListener('keyup', (event) => {
-    for (const action of inputActionsForKey(event.code, event.key)) {
-      input.keys.delete(action);
-    }
-  });
+  // Capture phase on window: trusted keyboard input bubbles here either way,
+  // but synthetic events dispatched on an element without bubbles still pass
+  // through the capture path, so a swap keyed to the canvas or body (not only
+  // to window) lands exactly once.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      const actions = inputActionsForKey(event.code, event.key);
+      if (actions.includes('swap')) {
+        event.preventDefault();
+        if (!event.repeat) setMode(state.mode === 'day' ? 'night' : 'day');
+        return;
+      }
+      if (actions.length > 0) event.preventDefault();
+      for (const action of actions) input.keys.add(action);
+    },
+    true,
+  );
+  window.addEventListener(
+    'keyup',
+    (event) => {
+      for (const action of inputActionsForKey(event.code, event.key)) {
+        input.keys.delete(action);
+      }
+    },
+    true,
+  );
   window.addEventListener('blur', () => input.keys.clear());
 
   startLoop(canvas, {
@@ -488,15 +506,19 @@ function startFallback(canvas: HTMLCanvasElement): void {
 
   const redraw = (): void => drawFallback(canvas, state.mode, state);
   window.addEventListener('resize', redraw);
-  window.addEventListener('keydown', (event) => {
-    if (inputActionsForKey(event.code, event.key).includes('swap')) {
-      event.preventDefault();
-      if (event.repeat) return;
-      state.mode = state.mode === 'day' ? 'night' : 'day';
-      syncModePresentation(state.mode);
-      redraw();
-    }
-  });
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (inputActionsForKey(event.code, event.key).includes('swap')) {
+        event.preventDefault();
+        if (event.repeat) return;
+        state.mode = state.mode === 'day' ? 'night' : 'day';
+        syncModePresentation(state.mode);
+        redraw();
+      }
+    },
+    true,
+  );
 
   const debugWindow = window as DebugWindow;
   debugWindow.__trailColor = trailColor;
