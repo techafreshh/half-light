@@ -171,7 +171,7 @@ test('the level registry is ordered 1-10 with linear locks', () => {
   assert.equal(level1Swap, level01Swap);
   assert.equal(LEVEL_01_SWAP, level01Swap);
 
-  const authoredLevels = new Set([1, 2, 3, 4, 5, 6]);
+  const authoredLevels = new Set([1, 2, 3, 4, 5, 6, 7]);
   for (const entry of LEVEL_REGISTRY) {
     assert.equal(
       entry.def === null,
