@@ -826,8 +826,12 @@ function boot(): void {
     app?.setAttribute('data-audio-volume', String(state.volume));
     app?.setAttribute('data-audio-started', String(state.loopStarted));
     app?.setAttribute('data-audio-unlocked', String(state.unlocked));
+    // Two hooks: data-audio-action owns the mute presentation (label, pressed
+    // state) read here, while the single delegated data-game-action listener
+    // owns the click. Keeping both keeps a button from looking live while
+    // doing nothing; the union also labels a control that only has the click.
     const muteButtons = document.querySelectorAll<HTMLElement>(
-      '[data-game-action="mute"]',
+      '[data-audio-action="mute"], [data-game-action="mute"]',
     );
     for (const muteButton of muteButtons) {
       // Preserve each button's own wording (HUD "Mute" vs pause "Mute audio").

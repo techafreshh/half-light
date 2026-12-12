@@ -194,3 +194,46 @@ test('the shipped shell includes the pause toggles and epilogue totals slot', ()
   assert.ok(html.includes('id="epilogue-totals"'));
   assert.ok(html.includes("You were the last light of a small lamp. It's enough."));
 });
+
+// A shell action hook with no consumer is a decoy: it invites a future handler
+// to assume it is live and invites cleanup to delete the hook that actually
+// works. Adding a shell hook means adding its owner here.
+const SHELL_HOOK_OWNERS: Record<string, string> = {
+  'audio-action': '../src/main.ts',
+  'game-action': '../src/main.ts',
+  'pause-action': '../src/ui/Pause.ts',
+  'title-action': '../src/ui/Title.ts',
+};
+
+test('every action hook in the shipped shell is claimed by runtime code', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const shellHooks = new Set(
+    [...html.matchAll(/\bdata-([a-z][a-z-]*-action)\b/g)].map((match) => match[1]),
+  );
+  assert.deepEqual([...shellHooks].sort(), Object.keys(SHELL_HOOK_OWNERS).sort());
+  for (const [hook, owner] of Object.entries(SHELL_HOOK_OWNERS)) {
+    const source = readFileSync(new URL(owner, import.meta.url), 'utf8');
+    assert.ok(
+      source.includes(`[data-${hook}]`) || source.includes(`[data-${hook}=`),
+      `data-${hook} in index.html must be queried by ${owner}`,
+    );
+  }
+});
+
+test('every mute control keeps both its audio and click hooks', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const muteButtons = [...html.matchAll(/<button\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes('data-audio-action="mute"'));
+  assert.equal(
+    muteButtons.length,
+    3,
+    'the shipped shell has exactly three mute controls (title, HUD, pause)',
+  );
+  for (const tag of muteButtons) {
+    assert.ok(
+      tag.includes('data-game-action="mute"'),
+      `mute control must keep its delegated click hook: ${tag.replace(/\s+/g, ' ')}`,
+    );
+  }
+});
