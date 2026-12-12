@@ -11,11 +11,11 @@ import {
   SRGBColorSpace,
   WebGLRenderer,
 } from 'three';
-import { CHASER_HEIGHT, CHASER_WIDTH } from '../entities/Chaser';
-import type { LevelDef, Vec2 } from '../levels/types';
-import type { GameMode, SimState } from '../sim/types';
-import type { GhostData } from '../storage/SaveStore';
-import { GhostPlayer, type GhostFrame } from '../ghost/GhostPlayer';
+import { CHASER_HEIGHT, CHASER_WIDTH } from '../entities/Chaser.ts';
+import type { LevelDef, Vec2 } from '../levels/types.ts';
+import type { GameMode, SimState } from '../sim/types.ts';
+import type { GhostData } from '../storage/SaveStore.ts';
+import { GhostPlayer, type GhostFrame } from '../ghost/GhostPlayer.ts';
 import {
   PALETTES,
   TRAIL_FRESH_COLOR,
@@ -25,8 +25,8 @@ import {
   trailColor,
   trailColorBanded,
   trailSampleBucket,
-} from './Palette';
-import type { Palette } from './Palette';
+} from './Palette.ts';
+import type { Palette } from './Palette.ts';
 import {
   createOutlinedCircle,
   createOutlinedDiamond,
@@ -34,20 +34,20 @@ import {
   createOutlinedStar,
   trailSegmentQuad,
   type ShapeHandle,
-} from './Shapes';
+} from './Shapes.ts';
 import {
   isEntityVisibleInMode,
   normalizeSimState,
-} from './normalize';
-import { Wisp } from './Wisp';
-import { PostFx, type PostFxDebugState } from './PostFx';
+} from './normalize.ts';
+import { Wisp } from './Wisp.ts';
+import { PostFx, type PostFxDebugState } from './PostFx.ts';
 import {
   DEFAULT_VIEW_HEIGHT_TILES,
   computeCameraBounds,
   worldToNdc,
   type CameraFraming,
   type NdcPoint,
-} from './framing';
+} from './framing.ts';
 
 type ShapeKind =
   | 'mover'
@@ -93,6 +93,14 @@ export interface RendererOptions {
   postFx?: boolean;
   /** Shared PB replay model; main owns it so its tick is the live sim tick. */
   ghostPlayer?: GhostPlayer;
+}
+
+/**
+ * A supplied replay wisp stays caller-owned: main.ts shares one with the
+ * shell, so only a player this renderer constructs is its to dispose.
+ */
+export function rendererOwnsGhostPlayer(options: RendererOptions): boolean {
+  return options.ghostPlayer == null;
 }
 
 export interface RendererDebugInfo {
@@ -146,6 +154,7 @@ export class Renderer {
   readonly postFx: PostFx;
 
   private readonly canvas: HTMLCanvasElement;
+  private readonly ownsGhostPlayer: boolean;
   private readonly viewHeightTiles: number;
   private readonly outlineTiles: number;
   private readonly staticGroup = new Group();
@@ -237,6 +246,7 @@ export class Renderer {
     this.wisp = new Wisp(this.palette);
     this.wispGroup.add(this.wisp.group, this.wisp.burstGroup);
     this.scene.add(this.wispGroup);
+    this.ownsGhostPlayer = rendererOwnsGhostPlayer(options);
     this.ghostPlayer = options.ghostPlayer ?? new GhostPlayer();
     this.ghostPlayer.setMode(this.mode, this.palette);
     this.scene.add(this.ghostPlayer.group);
@@ -593,7 +603,10 @@ export class Renderer {
     this.trailGeometry.dispose();
     this.trailMaterial.dispose();
     this.wisp.dispose();
-    this.ghostPlayer.dispose();
+    // The shared replay wisp outlives this renderer: only dispose the player
+    // this renderer constructed, leaving caller-owned geometries and
+    // materials untouched.
+    if (this.ownsGhostPlayer) this.ghostPlayer.dispose();
     this.postFx.dispose();
     this.three.dispose();
   }
@@ -1143,9 +1156,9 @@ export {
   DEFAULT_VIEW_HEIGHT_TILES,
   computeCameraBounds,
   worldToNdc,
-} from './framing';
-export type { CameraFraming, NdcPoint } from './framing';
+} from './framing.ts';
+export type { CameraFraming, NdcPoint } from './framing.ts';
 export {
   isEntityVisibleInMode,
   normalizeSimState,
-} from './normalize';
+} from './normalize.ts';
