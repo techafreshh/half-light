@@ -309,7 +309,7 @@ test('tick-first recording and the default clock agree', () => {
   assert.deepEqual(tickFirst.readAt(2), auto.readAt(2));
 });
 
-test('a real Sim rewinds two seconds and re-simulates the identical world', () => {
+test('roundtrip invariant: a real Sim rewinds two seconds and re-simulates the identical world', () => {
   // Level 7's first 300 ticks are a pure Day run, so the replay window has no
   // mode switch of its own to account for: the checkpoint is exactly the
   // rewind ring's frame at T - K.
