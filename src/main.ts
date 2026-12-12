@@ -2,6 +2,8 @@ import { AudioEngine, createWebAudioContext } from './audio/AudioEngine';
 import { isDoorOpen, openDoor } from './entities/Door';
 import { applySparkMask, sparkMask } from './entities/Spark';
 import { Game, type GameState } from './game/Game';
+import { GhostPlayer, type GhostFrame } from './ghost/GhostPlayer';
+import { GhostRecorder } from './ghost/GhostRecorder';
 import { startLoop } from './game/Loop';
 import {
   createKeyboard,
@@ -45,6 +47,7 @@ import {
 import {
   SaveStore,
   type BestState,
+  type GhostData,
   type ProgressState,
   type SaveData,
   type SettingsState,
@@ -374,8 +377,22 @@ interface HalfLightDebugApi {
   getPauseState(): PauseState;
   getCompleteCard(): CompleteCardView;
   getEpilogueTotals(): EpilogueTotals;
+  readonly ghost: GhostPlayer;
+  readonly ghostPlayer: GhostPlayer;
+  readonly ghostRecorder: GhostRecorder | null;
+  readonly ghostData: GhostData | null;
+  readonly ghostFrame: GhostFrame | null;
+  readonly ghostFrames: readonly number[];
+  readonly ghostIndex: number;
+  readonly ghostEnabled: boolean;
   setGhost(enabled: boolean): boolean;
   toggleGhost(): boolean;
+  getGhost(): GhostData | null;
+  getGhostFrame(): GhostFrame | null;
+  getGhostIndex(): number;
+  getGhostRecorder(): GhostRecorder | null;
+  loadGhost(levelId?: string): GhostData | null;
+  saveGhost(timeMs?: number): boolean;
   setAssist(enabled: boolean): boolean;
   toggleAssist(): boolean;
   showEpilogue(): void;
@@ -559,6 +576,9 @@ function boot(): void {
   // A real authored level runs through Sim; shell slots keep the preview.
   let activeSim: Sim | null = null;
   let activeDef: LevelDef | null = null;
+  const ghostPlayer = new GhostPlayer();
+  let ghostRecorder: GhostRecorder | null = null;
+  let activeGhost: GhostData | null = null;
   const currentSimState = (): SimState => activeSim?.state ?? simState;
   const hintElement = document.querySelector<HTMLElement>('#level-hint');
   const setHint = (text: string): void => {
@@ -573,6 +593,7 @@ function boot(): void {
       // even where WebGL is software-rendered.
       antialias: false,
       postFx: settings.postFx,
+      ghostPlayer,
     });
     if (simState.mode !== 'day') renderer.setMode(simState.mode);
     renderer.render(simState);
@@ -639,6 +660,7 @@ function boot(): void {
       assist: settings.assist,
       postFx: currentPostFxEnabled(),
     });
+    ghostPlayer.setEnabled(state.ghost);
     app?.setAttribute('data-ghost', String(state.ghost));
     app?.setAttribute('data-assist', String(state.assist));
     return state;
@@ -840,6 +862,9 @@ function boot(): void {
     if (!activeSim && !activeDef) return;
     activeSim = null;
     activeDef = null;
+    ghostRecorder = null;
+    activeGhost = null;
+    ghostPlayer.clear();
     setHint('');
     completeCard.reset(DEFAULT_COMPLETE_NARRATIVE);
     resetPreview('day');
@@ -867,9 +892,17 @@ function boot(): void {
         deaths: persistent.deaths,
         assist: activeSim.assist,
       };
-      if (!best[slot.id] || entry.timeMs < best[slot.id].timeMs) {
+      const isPb = !best[slot.id] || entry.timeMs < best[slot.id].timeMs;
+      if (isPb) {
         best[slot.id] = entry;
         saveStore.saveBest(best);
+        // The PB ghost replaces the stored slot only when it is strictly
+        // faster; a tied or slower run leaves the old replay untouched.
+        if (ghostRecorder?.save(saveStore, entry.timeMs)) {
+          activeGhost = saveStore.loadGhost(slot.id);
+          ghostPlayer.load(activeGhost);
+          ghostPlayer.setEnabled(settings.ghost);
+        }
       }
     }
     renderGrid();
@@ -919,6 +952,13 @@ function boot(): void {
       seedSavedSparks(activeSim, activeDef);
       renderer?.setLevel(activeDef);
       setMode('day');
+      ghostRecorder = new GhostRecorder({
+        levelId: activeDef.id,
+        assist: activeSim.assist,
+      });
+      activeGhost = saveStore.loadGhost(activeDef.id);
+      ghostPlayer.load(activeGhost);
+      ghostPlayer.setEnabled(settings.ghost);
       hud.update(activeSim.state);
       return;
     }
@@ -936,6 +976,9 @@ function boot(): void {
     lastSimEvents = [];
     activeSim = null;
     activeDef = null;
+    ghostRecorder = null;
+    activeGhost = null;
+    ghostPlayer.clear();
     if (entry?.def) {
       activeDef = entry.def;
       activeSim = new Sim(entry.def, {
@@ -948,6 +991,13 @@ function boot(): void {
       simState.mode = 'day';
       renderer?.setLevel(entry.def);
       renderer?.setMode('day');
+      ghostRecorder = new GhostRecorder({
+        levelId: entry.def.id,
+        assist: activeSim.assist,
+      });
+      activeGhost = saveStore.loadGhost(entry.def.id);
+      ghostPlayer.load(activeGhost);
+      ghostPlayer.setEnabled(settings.ghost);
       setHint(entry.def.hints?.[0]?.text ?? '');
       syncModePresentation('day');
       completeCard.reset(
@@ -1081,6 +1131,15 @@ function boot(): void {
         webgl: renderer !== null,
         postFx: renderer?.postFx.getState() ?? null,
         audio: audioState,
+        ghost: {
+          enabled: ghostPlayer.isEnabled,
+          hasGhost: ghostPlayer.hasGhost,
+          visible: ghostPlayer.visible,
+          index: ghostPlayer.index,
+          frameIndex: ghostPlayer.frameIndex,
+          frame: ghostPlayer.frame,
+          timeMs: ghostPlayer.timeMs,
+        },
         history: activeSim
           ? {
               capacity: activeSim.rewindBuffer.capacity,
@@ -1106,6 +1165,9 @@ function boot(): void {
     app?.setAttribute('data-timer-ticks', String(persistent.timerTicks));
     app?.setAttribute('data-spark-mask', String(activeSim?.sparkMask ?? 0));
     app?.setAttribute('data-chaser-x', chaser ? String(chaser.x) : '');
+    app?.setAttribute('data-ghost-index', String(ghostPlayer.index));
+    app?.setAttribute('data-ghost-visible', String(ghostPlayer.visible));
+    app?.setAttribute('data-ghost-active', String(ghostPlayer.visible));
     app?.setAttribute('data-audio-mode', audioState.mode);
     app?.setAttribute('data-audio-muted', String(audioState.muted));
     app?.setAttribute('data-audio-volume', String(audioState.volume));
@@ -1129,6 +1191,9 @@ function boot(): void {
     const before = activeSim.mode;
     const events = activeSim.tick(frame);
     lastSimEvents = [...events];
+    ghostRecorder?.record(activeSim.state);
+    ghostPlayer.seek(activeSim.tickCount);
+    ghostPlayer.updateVisual(activeSim.mode, getPalette(activeSim.mode));
     if (activeSim.mode !== before) {
       // Presentation follows the sim's accepted swap, not the raw press: a
       // cooldown-rejected press must not flip the palette.
@@ -1265,8 +1330,61 @@ function boot(): void {
       getEpilogueTotals(): EpilogueTotals {
         return epilogue.getTotals();
       },
+      ghost: ghostPlayer,
+      ghostPlayer,
+      get ghostRecorder(): GhostRecorder | null {
+        return ghostRecorder;
+      },
+      get ghostData(): GhostData | null {
+        return activeGhost ?? ghostPlayer.ghost;
+      },
+      get ghostFrame(): GhostFrame | null {
+        return ghostPlayer.frame;
+      },
+      get ghostFrames(): readonly number[] {
+        return ghostPlayer.frames;
+      },
+      get ghostIndex(): number {
+        return ghostPlayer.index;
+      },
+      get ghostEnabled(): boolean {
+        return ghostPlayer.isEnabled;
+      },
       setGhost: setGhostEnabled,
       toggleGhost: toggleGhostEnabled,
+      getGhost(): GhostData | null {
+        return activeGhost ?? ghostPlayer.ghost;
+      },
+      getGhostFrame(): GhostFrame | null {
+        return ghostPlayer.frame;
+      },
+      getGhostIndex(): number {
+        return ghostPlayer.index;
+      },
+      getGhostRecorder(): GhostRecorder | null {
+        return ghostRecorder;
+      },
+      loadGhost(levelId?: string): GhostData | null {
+        const id = levelId ?? activeDef?.id;
+        if (!id) return null;
+        activeGhost = saveStore.loadGhost(id);
+        ghostPlayer.load(activeGhost);
+        ghostPlayer.setEnabled(settings.ghost);
+        return activeGhost;
+      },
+      saveGhost(timeMs?: number): boolean {
+        if (!ghostRecorder) return false;
+        const saved = ghostRecorder.save(
+          saveStore,
+          timeMs ?? ghostRecorder.timeMs,
+        );
+        if (saved) {
+          activeGhost = saveStore.loadGhost(ghostRecorder.levelId);
+          ghostPlayer.load(activeGhost);
+          ghostPlayer.setEnabled(settings.ghost);
+        }
+        return saved;
+      },
       setAssist: setAssistEnabled,
       toggleAssist: toggleAssistEnabled,
       showEpilogue(): void {

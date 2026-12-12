@@ -14,6 +14,8 @@ import {
 import { CHASER_HEIGHT, CHASER_WIDTH } from '../entities/Chaser';
 import type { LevelDef } from '../levels/types';
 import type { GameMode, SimState } from '../sim/types';
+import type { GhostData } from '../storage/SaveStore';
+import { GhostPlayer, type GhostFrame } from '../ghost/GhostPlayer';
 import {
   PALETTES,
   TRAIL_FRESH_COLOR,
@@ -89,6 +91,8 @@ export interface RendererOptions {
   level?: LevelDef | null;
   /** Post FX starts on unless settings load a stored opt-out. */
   postFx?: boolean;
+  /** Shared PB replay model; main owns it so its tick is the live sim tick. */
+  ghostPlayer?: GhostPlayer;
 }
 
 export interface RendererDebugInfo {
@@ -112,6 +116,17 @@ export interface RendererDebugInfo {
   drawCalls: number;
   level: string | null;
   trails: { series: number; nodes: number; visible: boolean };
+  ghost: {
+    enabled: boolean;
+    hasGhost: boolean;
+    visible: boolean;
+    index: number;
+    frameIndex: number;
+    frames: number;
+    x: number;
+    y: number;
+    mode: GameMode;
+  };
   postFx: PostFxDebugState;
 }
 
@@ -125,6 +140,7 @@ export class Renderer {
   readonly camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
   readonly three: WebGLRenderer;
   readonly wisp: Wisp;
+  readonly ghostPlayer: GhostPlayer;
   readonly postFx: PostFx;
 
   private readonly canvas: HTMLCanvasElement;
@@ -217,6 +233,9 @@ export class Renderer {
     this.wisp = new Wisp(this.palette);
     this.wispGroup.add(this.wisp.group, this.wisp.burstGroup);
     this.scene.add(this.wispGroup);
+    this.ghostPlayer = options.ghostPlayer ?? new GhostPlayer();
+    this.ghostPlayer.setMode(this.mode, this.palette);
+    this.scene.add(this.ghostPlayer.group);
     this.postFx = new PostFx(this.three, this.scene, this.camera, {
       initialEnabled: options.postFx !== false,
     });
@@ -234,6 +253,9 @@ export class Renderer {
 
   setLevel(level: LevelDef | null): void {
     this.level = level;
+    // A ghost belongs to the level it was recorded on; the shell loads the
+    // next level's PB immediately after this call.
+    this.ghostPlayer.clear();
     this.clearStatic();
     this.clearPool(this.moverVisuals);
     this.clearPool(this.crumbleVisuals);
@@ -321,6 +343,10 @@ export class Renderer {
     this.recordTrail(state);
     this.updateDynamic(state);
     this.wisp.update(state, 1 / 60);
+    // The PB ghost is sampled from the live sim tick, so pausing stops it and
+    // assist's wall-clock scaling changes nothing about its position.
+    this.ghostPlayer.update(state.tick);
+    this.ghostPlayer.updateVisual(state.mode, this.palette);
     this.updateCamera(state);
     this.buildTrail(state);
     const delta = this.resolveFrameDelta(deltaSeconds);
@@ -392,6 +418,29 @@ export class Renderer {
 
   toggleMode(): GameMode {
     return this.setMode(this.mode === 'day' ? 'night' : 'day');
+  }
+
+  /** Load the level's PB ghost; null clears the translucent replay wisp. */
+  setGhost(ghost: GhostData | null, enabled = this.ghostPlayer.isEnabled): void {
+    this.ghostPlayer.load(ghost);
+    this.ghostPlayer.setEnabled(enabled);
+    this.ghostPlayer.update(this.ghostPlayer.tick);
+  }
+
+  setGhostEnabled(enabled: boolean): boolean {
+    return this.ghostPlayer.setEnabled(enabled);
+  }
+
+  toggleGhost(): boolean {
+    return this.ghostPlayer.toggle();
+  }
+
+  getGhost(): GhostData | null {
+    return this.ghostPlayer.ghost;
+  }
+
+  getGhostFrame(): GhostFrame | null {
+    return this.ghostPlayer.frame;
   }
 
   getMode(): GameMode {
@@ -491,6 +540,17 @@ export class Renderer {
         nodes,
         visible: this.trailMesh.visible,
       },
+      ghost: {
+        enabled: this.ghostPlayer.isEnabled,
+        hasGhost: this.ghostPlayer.hasGhost,
+        visible: this.ghostPlayer.visible,
+        index: this.ghostPlayer.index,
+        frameIndex: this.ghostPlayer.frameIndex,
+        frames: this.ghostPlayer.length,
+        x: this.ghostPlayer.x,
+        y: this.ghostPlayer.y,
+        mode: this.ghostPlayer.mode,
+      },
       postFx: this.postFx.getState(info.calls),
     };
   }
@@ -506,6 +566,7 @@ export class Renderer {
     this.trailGeometry.dispose();
     this.trailMaterial.dispose();
     this.wisp.dispose();
+    this.ghostPlayer.dispose();
     this.postFx.dispose();
     this.three.dispose();
   }
@@ -517,6 +578,7 @@ export class Renderer {
     this.scene.background = background;
     this.three.setClearColor(background, 1);
     this.wisp.setMode(mode, this.palette, true);
+    this.ghostPlayer.setMode(mode, this.palette);
     for (const entry of this.staticEntries) {
       entry.handle.setStyle(this.staticStyle(entry.role));
     }
