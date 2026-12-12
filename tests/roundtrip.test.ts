@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInputFrame, type InputFrame } from '../src/input/InputFrame.ts';
+import { level07Window } from '../src/levels/level-07-window.ts';
+import { Sim } from '../src/sim/Sim.ts';
+import { tape as level07Tape } from './scripted/level-07.ts';
 import {
   ASSIST_REWIND_CAPACITY,
   REWIND_CAPACITY,
@@ -9,6 +12,7 @@ import {
 } from '../src/sim/RewindBuffer.ts';
 import {
   REWINDABLE_STATE_FIELDS,
+  type PlayerState,
   type RewindableState,
 } from '../src/sim/types.ts';
 
@@ -303,4 +307,45 @@ test('tick-first recording and the default clock agree', () => {
   assert.equal(tickFirst.headTick, 2);
   assert.equal(auto.headTick, 2);
   assert.deepEqual(tickFirst.readAt(2), auto.readAt(2));
+});
+
+test('a real Sim rewinds two seconds and re-simulates the identical world', () => {
+  // Level 7's first 300 ticks are a pure Day run, so the replay window has no
+  // mode switch of its own to account for: the checkpoint is exactly the
+  // rewind ring's frame at T - K.
+  const T = 300;
+  const K = 120;
+  const live = new Sim(level07Window);
+  const players = new Array<PlayerState>(T + 1);
+  const worlds = new Array<RewindableState>(T + 1);
+
+  for (let tick = 1; tick <= T; tick += 1) {
+    live.tick(level07Tape[tick - 1]);
+    players[tick] = { ...live.player };
+    worlds[tick] = cloneRewindableState(live.state.world);
+  }
+
+  const snapshot = live.rewindBuffer.readAt(T - K);
+  assert.deepEqual(snapshot, worlds[T - K]);
+
+  // Seed a fresh Sim with the rewound frame plus the player/progress that the
+  // ring deliberately never rewinds, then play the recorded inputs forward.
+  const replay = new Sim(level07Window);
+  replay.state.world = cloneRewindableState(snapshot);
+  replay.state.persistent.player = { ...players[T - K] };
+  replay.state.mode = 'day';
+  replay.state.tick = T - K;
+  replay.state.persistent.timerTicks = T - K;
+  replay.rewindBuffer.clear();
+  replay.rewindBuffer.record(replay.state.world, T - K);
+
+  for (let tick = T - K + 1; tick <= T; tick += 1) {
+    replay.tick(level07Tape[tick - 1]);
+  }
+
+  assert.deepEqual(replay.state.world, worlds[T]);
+  assert.deepEqual(
+    { x: replay.player.x, y: replay.player.y },
+    { x: players[T].x, y: players[T].y },
+  );
 });
