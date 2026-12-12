@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Keyboard, {
   KEY_BINDINGS,
+  KEYBOARD_ACTIONS,
   KeyboardSampler,
   createKeyboard,
   isKeyboardAction,
@@ -64,9 +65,71 @@ test('every documented key maps to its game action', () => {
   assert.equal(resolveKeyboardAction('KeyQ'), null);
   assert.equal(resolveKeyboardAction('toString'), null);
   assert.equal(resolveKeyboardAction('constructor'), null);
-  assert.equal(isKeyboardAction('toString'), false);
-  assert.equal(isKeyboardAction('left'), true);
   assert.deepEqual(KEY_BINDINGS.left, ['ArrowLeft', 'KeyA', 'a', 'A']);
+});
+
+test('the action list is the canonical six action names', () => {
+  assert.deepEqual(KEYBOARD_ACTIONS, [
+    'left',
+    'right',
+    'jump',
+    'swap',
+    'pause',
+    'restart',
+  ]);
+  assert.deepEqual(
+    Object.keys(KEY_BINDINGS),
+    [...KEYBOARD_ACTIONS],
+    'every action has bindings and no binding is untyped',
+  );
+});
+
+test('isKeyboardAction accepts only action names, never key spellings', () => {
+  for (const action of KEYBOARD_ACTIONS) {
+    assert.equal(isKeyboardAction(action), true, `${action} is an action name`);
+  }
+  for (const [action, keys] of Object.entries(KEY_BINDINGS)) {
+    for (const key of keys) {
+      assert.equal(resolveKeyboardAction(key), action);
+      assert.equal(
+        isKeyboardAction(key),
+        false,
+        `${key} is a key spelling for ${action}, not an action name`,
+      );
+    }
+  }
+  for (const value of [
+    '',
+    'Left',
+    'left ',
+    'toString',
+    'constructor',
+    'KeyQ',
+    'ArrowDown',
+  ]) {
+    assert.equal(
+      isKeyboardAction(value),
+      false,
+      `${JSON.stringify(value)} is not an action name`,
+    );
+  }
+  for (const value of [42, null, undefined, {}, ['left']]) {
+    assert.equal(
+      isKeyboardAction(value),
+      false,
+      `${String(value)} is not an action name`,
+    );
+  }
+});
+
+test('a key spelling cannot stand in for an action edge', () => {
+  const keyboard = createKeyboard(null);
+  keyboard.press('ArrowRight');
+  // A caller trusting the old predicate would consume 'ArrowRight' from the
+  // action-keyed set and miss the edge that press('ArrowRight') latched.
+  assert.equal(isKeyboardAction('ArrowRight'), false);
+  assert.equal(keyboard.isPressed('right'), true);
+  assert.equal(keyboard.consume('right'), true);
 });
 
 test('ArrowRight samples move 1 and A/D sample -1/1', () => {

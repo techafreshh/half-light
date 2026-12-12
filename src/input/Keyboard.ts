@@ -4,14 +4,20 @@ import {
   type MoveAxis,
 } from './InputFrame.ts';
 
-/** The five keyboard verbs plus the two shell-only commands. */
-export type KeyboardAction =
-  | 'left'
-  | 'right'
-  | 'jump'
-  | 'swap'
-  | 'pause'
-  | 'restart';
+/**
+ * The keyboard verbs the sampler can report, in binding order. The union is
+ * derived from this list so runtime membership and the type cannot drift.
+ */
+export const KEYBOARD_ACTIONS = [
+  'left',
+  'right',
+  'jump',
+  'swap',
+  'pause',
+  'restart',
+] as const;
+
+export type KeyboardAction = (typeof KEYBOARD_ACTIONS)[number];
 
 /**
  * Every spelling a browser can report for a key. `code` wins over `key` when
@@ -26,13 +32,11 @@ export const KEY_BINDINGS = {
   restart: ['KeyR', 'r', 'R'],
 } as const satisfies Record<KeyboardAction, readonly string[]>;
 
-const KEYBOARD_ACTION_SET = new Set<string>(Object.keys(KEY_BINDINGS));
-
 const KEY_TO_ACTION: Readonly<Record<string, KeyboardAction>> = (() => {
   // A null prototype keeps Object.prototype names (toString, constructor, ...)
   // from resolving as if they were mapped keys.
   const map: Record<string, KeyboardAction> = Object.create(null);
-  for (const action of Object.keys(KEY_BINDINGS) as KeyboardAction[]) {
+  for (const action of KEYBOARD_ACTIONS) {
     for (const key of KEY_BINDINGS[action]) {
       map[key] = action;
       map[key.toLowerCase()] = action;
@@ -44,6 +48,24 @@ const KEY_TO_ACTION: Readonly<Record<string, KeyboardAction>> = (() => {
 /** Map an event `code` or `key` value onto a game action. */
 export function resolveKeyboardAction(key: string): KeyboardAction | null {
   return KEY_TO_ACTION[key] ?? KEY_TO_ACTION[key.toLowerCase()] ?? null;
+}
+
+/**
+ * True only for an action name. Key spellings (ArrowRight, KeyA, ...) are
+ * translated by resolveKeyboardAction; they are not actions themselves, so a
+ * caller that trusts this guard never looks a spelling up in an action-keyed
+ * set.
+ */
+export function isKeyboardAction(value: unknown): value is KeyboardAction {
+  return (
+    typeof value === 'string' &&
+    (KEYBOARD_ACTIONS as readonly string[]).includes(value)
+  );
+}
+
+/** Accept either door: a key/code spelling or an action name. */
+function coerceKeyboardAction(value: string): KeyboardAction | null {
+  return resolveKeyboardAction(value) ?? (isKeyboardAction(value) ? value : null);
 }
 
 export interface KeyboardEventLike {
@@ -180,9 +202,7 @@ export class Keyboard {
 
   /** Inject a press without a DOM; accepts a key/code or an action name. */
   press(keyOrAction: string): this {
-    const action =
-      resolveKeyboardAction(keyOrAction) ??
-      (isKeyboardAction(keyOrAction) ? keyOrAction : null);
+    const action = coerceKeyboardAction(keyOrAction);
     if (!action) return this;
     this.pressed.add(action);
     if (action === 'left' || action === 'right') {
@@ -194,9 +214,7 @@ export class Keyboard {
 
   /** Inject a release without a DOM. */
   release(keyOrAction: string): this {
-    const action =
-      resolveKeyboardAction(keyOrAction) ??
-      (isKeyboardAction(keyOrAction) ? keyOrAction : null);
+    const action = coerceKeyboardAction(keyOrAction);
     if (!action) return this;
     const removed = this.downKeys.delete(keyOrAction);
     if (!removed) {
@@ -274,10 +292,6 @@ export class Keyboard {
     }
     return false;
   }
-}
-
-export function isKeyboardAction(value: string): value is KeyboardAction {
-  return KEYBOARD_ACTION_SET.has(value) || resolveKeyboardAction(value) !== null;
 }
 
 export function createKeyboard(target?: KeyboardTarget | null): Keyboard {
