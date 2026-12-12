@@ -58,6 +58,8 @@ export class Title {
   private readonly onAction?: (action: TitleAction) => void;
   private flickerTimer: ReturnType<typeof setInterval> | null = null;
   private flickerFrame = 0;
+  private flickerEnabled: boolean;
+  private flickerIntervalMs = 520;
 
   private readonly handleClick = (event: Event): void => {
     const target = event.target as Element | null;
@@ -72,12 +74,13 @@ export class Title {
 
   constructor(options: TitleOptions = {}) {
     this.onAction = options.onAction;
+    this.flickerEnabled = options.flicker !== false;
     const root =
       options.root ??
       (typeof document !== 'undefined' ? (document as ParentNode) : null);
     this.resolveElements(root);
     this.bindActions();
-    if (options.flicker !== false) {
+    if (this.flickerEnabled) {
       this.startFlicker(options.flickerIntervalMs);
     }
   }
@@ -92,17 +95,21 @@ export class Title {
     }
     this.resolveElements(root);
     this.bindActions();
-    this.startFlicker();
+    this.startFlicker(this.flickerIntervalMs);
     return this;
   }
 
   show(): this {
     if (this.element) this.element.hidden = false;
+    if (this.flickerEnabled && this.flickerTimer === null) {
+      this.startFlicker(this.flickerIntervalMs);
+    }
     return this;
   }
 
   hide(): this {
     if (this.element) this.element.hidden = true;
+    this.clearFlickerTimer();
     return this;
   }
 
@@ -115,9 +122,11 @@ export class Title {
   }
 
   startFlicker(intervalMs = 520): this {
-    this.stopFlicker();
-    if (!this.logoI) return this;
+    this.flickerEnabled = true;
+    this.clearFlickerTimer();
     const period = Math.max(80, Math.trunc(intervalMs));
+    this.flickerIntervalMs = period;
+    if (!this.logoI || !this.isVisible) return this;
     this.flickerFrame = 0;
     this.applyFlickerFrame();
     this.flickerTimer = setInterval(() => {
@@ -128,10 +137,8 @@ export class Title {
   }
 
   stopFlicker(): this {
-    if (this.flickerTimer !== null) {
-      clearInterval(this.flickerTimer);
-      this.flickerTimer = null;
-    }
+    this.flickerEnabled = false;
+    this.clearFlickerTimer();
     return this;
   }
 
@@ -139,6 +146,13 @@ export class Title {
     this.stopFlicker();
     this.element?.removeEventListener('click', this.handleClick);
     return this;
+  }
+
+  private clearFlickerTimer(): void {
+    if (this.flickerTimer !== null) {
+      clearInterval(this.flickerTimer);
+      this.flickerTimer = null;
+    }
   }
 
   private resolveElements(root: ParentNode | null): void {
