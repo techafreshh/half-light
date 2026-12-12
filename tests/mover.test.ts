@@ -59,7 +59,7 @@ test('a 240-tick mover traverses its waypoints and returns to the start', () => 
   assert.deepEqual(state, { id: 'slide', x: 0, y: 1, phaseTicks: 0 });
 
   assert.deepEqual(
-    sampleMoverPosition({ ...slide, phaseSeconds: 0.5 }, 30),
+    sampleMoverPosition(slide, 30),
     { x: 1.5, y: 1 },
   );
 });

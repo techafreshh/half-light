@@ -156,7 +156,7 @@ test('Night rewinds the lift upward with the rider still grounded', () => {
 
   const climb = sim.player.y - lowY;
   assert.ok(climb >= 1.8 && climb <= 2.2, `player climbed ${climb} tiles`);
-  assert.ok(sim.state.world.movers[0].phaseTicks < (lowPhase ?? 0));
+  assert.ok((sim.state.world.movers[0].phaseTicks ?? 0) < (lowPhase ?? 0));
 });
 
 test('Mover carry helpers move a rider by the platform delta on both axes', () => {

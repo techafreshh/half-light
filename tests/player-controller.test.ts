@@ -16,8 +16,8 @@ import {
   Player,
   normalizeInput,
   stepPlayer,
-  type PlayerState,
 } from '../src/sim/Player.ts';
+import type { PlayerState } from '../src/sim/types.ts';
 import {
   World,
   createFlatLevel,

@@ -42,6 +42,7 @@ import {
   playerAabb,
 } from '../src/sim/World.ts';
 import type { InputFrame } from '../src/input/InputFrame.ts';
+import type { SimStatus } from '../src/sim/types.ts';
 
 /** The Day wall's clearance: its left face minus half the player hitbox. */
 const DAY_WALL_FACE = 4.4 - PLAYER_WIDTH / 2;
@@ -449,7 +450,8 @@ test('a missed Level 2 jump dies and respawns at the checkpoint', () => {
   let respawnTick = -1;
   for (let tick = 0; tick < RESPAWN_BUDGET_TICKS; tick += 1) {
     sim.tick({});
-    if (sim.state.status === 'playing') {
+    const status = sim.state.status as SimStatus;
+    if (status === 'playing') {
       respawnTick = sim.tickCount;
       break;
     }

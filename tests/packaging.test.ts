@@ -31,7 +31,7 @@ function fixtureFiles() {
   ];
 }
 
-async function writeFixture(root) {
+async function writeFixture(root: string) {
   for (const file of fixtureFiles()) {
     const path = join(root, file.path);
     await mkdir(join(path, '..'), { recursive: true });

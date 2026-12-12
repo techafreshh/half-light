@@ -9,6 +9,7 @@ import SaveStore, {
   createSaveStore,
   ghostKey,
   loadSave,
+  type SaveData,
   type StorageLike,
 } from '../src/storage/SaveStore.ts';
 import { buildLevelGridTiles } from '../src/ui/LevelGrid.ts';
@@ -256,7 +257,7 @@ test('corrupt hl:v1:progress "{{{" boots at defaults without throwing', () => {
   storage.setItem(SAVE_KEYS.progress, '{{{');
   const store = new SaveStore(storage);
 
-  let save;
+  let save: SaveData | undefined;
   assert.doesNotThrow(() => {
     save = store.load();
   });
@@ -436,7 +437,7 @@ test('quota eviction finds ghosts on a storage without key()/length', () => {
   });
   const removeItem = storage.removeItem.bind(storage);
   storage.removeItem = (key) => {
-    delete (storage as Record<string, unknown>)[key];
+    delete (storage as unknown as Record<string, unknown>)[key];
     removeItem(key);
   };
 

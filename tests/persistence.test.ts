@@ -21,6 +21,7 @@ import {
   Sim,
   fallOutY,
 } from '../src/sim/Sim.ts';
+import type { SimStatus } from '../src/sim/types.ts';
 import {
   Hud,
   formatHudDeaths,
@@ -138,7 +139,8 @@ test('death respawns at the last touched checkpoint within 500 ms', () => {
   let respawnTick = -1;
   for (let tick = 0; tick < RESPAWN_BUDGET_TICKS; tick += 1) {
     sim.tick({});
-    if (sim.state.status === 'playing') {
+    const status = sim.state.status as SimStatus;
+    if (status === 'playing') {
       respawnTick = sim.tickCount;
       break;
     }

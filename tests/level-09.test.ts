@@ -211,14 +211,14 @@ test('a scripted Level 9 tape rides the lift, crosses the span and reaches the g
 test('ordinary Level 9 tapes reach the goal: early swap and periodic toggles', () => {
   // Swapping to Night immediately steps off the lift onto the lower floor;
   // the span and patrol are rewound from the opening frames.
-  const early = runTape((sim, tick) => ({ move: 1, swapPressed: tick === 0 }));
+  const early = runTape((_sim, tick) => ({ move: 1, swapPressed: tick === 0 }));
   assert.ok(early.goalTick > 0, 'an immediate Night swap still completes');
   assert.equal(early.deaths, 0);
 
   // Toggling every second never strands the run: Day phases ride the lift
   // toward its bottom gap, Night phases fall to the floor and rewind the
   // span and patrol.
-  const toggling = runTape((sim, tick) => ({
+  const toggling = runTape((_sim, tick) => ({
     move: 1,
     swapPressed: tick > 0 && tick % 60 === 0,
   }));
@@ -231,7 +231,7 @@ test('Day alone cannot complete Level 9, even with jumps', () => {
   assert.ok(running.deaths >= 1, 'the crumbling span kills the Day run');
 
   const jumping = runTape(
-    (sim, tick) => ({
+    (_sim, tick) => ({
       move: 1,
       jumpPressed: tick % 40 === 0,
       jumpHeld: tick % 40 < 12,

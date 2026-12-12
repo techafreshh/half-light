@@ -46,7 +46,7 @@ function climbToBulletLane(): { maxY: number; reachedLane: boolean } {
   let maxY = sim.player.y;
   let reachedLane = false;
   for (let tick = 0; tick < 240; tick += 1) {
-    let move = 0;
+    let move: InputFrame['move'] = 0;
     let jumpPressed = false;
     const onLedge = sim.player.grounded && sim.player.y > 1.9;
     if (tick === 0) {
