@@ -51,6 +51,8 @@ export interface GhostData {
   assist?: boolean;
   /** Quantised [x, y, ...] positions, two numbers per fixed tick. */
   frames: number[];
+  /** Optional packed mode per tick: 0 = day, 1 = night. */
+  modes?: number[];
 }
 
 /**
@@ -232,12 +234,20 @@ function normalizeGhost(value: unknown, levelId: string): GhostData | null {
   const frames = value.frames.filter(
     (frame): frame is number => typeof frame === 'number' && Number.isFinite(frame),
   );
-  return {
+  const ghost: GhostData = {
     levelId,
     timeMs: asNonNegativeInteger(value.timeMs, 0),
     assist: value.assist === true,
     frames,
   };
+  if (Array.isArray(value.modes)) {
+    const modes = value.modes
+      .map((mode) =>
+        mode === 1 || mode === '1' || mode === 'night' ? 1 : 0,
+      );
+    if (modes.length > 0) ghost.modes = modes;
+  }
+  return ghost;
 }
 
 export class SaveStore {
@@ -408,12 +418,62 @@ export class SaveStore {
     return normalizeGhost(this.read(ghostKey(levelId)), levelId);
   }
 
-  saveGhost(levelId: string, ghost: Omit<GhostData, 'levelId'>): boolean {
-    return this.write(ghostKey(levelId), { ...ghost, levelId });
+  getGhost(levelId: string): GhostData | null {
+    return this.loadGhost(levelId);
+  }
+
+  /**
+   * PB ghosts are replaced only by a strictly faster time. Use
+   * `overwriteGhost` for imports or repairs that intentionally bypass the PB
+   * rule.
+   */
+  saveGhost(
+    levelId: string,
+    ghost: Omit<GhostData, 'levelId'> & Partial<Pick<GhostData, 'levelId'>>,
+  ): boolean {
+    const existing = this.loadGhost(levelId);
+    if (existing && ghost.timeMs >= existing.timeMs) return false;
+    return this.writeGhost(levelId, ghost);
+  }
+
+  /** Unconditional ghost write for imports, tests and explicit repairs. */
+  overwriteGhost(
+    levelId: string,
+    ghost: Omit<GhostData, 'levelId'> & Partial<Pick<GhostData, 'levelId'>>,
+  ): boolean {
+    return this.writeGhost(levelId, ghost);
+  }
+
+  private writeGhost(
+    levelId: string,
+    ghost: Omit<GhostData, 'levelId'> & Partial<Pick<GhostData, 'levelId'>>,
+  ): boolean {
+    const { levelId: _levelId, ...rest } = ghost;
+    void _levelId;
+    return this.write(ghostKey(levelId), { ...rest, levelId });
+  }
+
+  /** Write a ghost only when it beats the stored PB time. */
+  saveGhostIfFaster(
+    levelId: string,
+    ghost: Omit<GhostData, 'levelId'> & Partial<Pick<GhostData, 'levelId'>>,
+  ): boolean {
+    return this.saveGhost(levelId, ghost);
+  }
+
+  setGhost(
+    levelId: string,
+    ghost: Omit<GhostData, 'levelId'> & Partial<Pick<GhostData, 'levelId'>>,
+  ): boolean {
+    return this.saveGhost(levelId, ghost);
   }
 
   removeGhost(levelId: string): void {
     this.remove(ghostKey(levelId));
+  }
+
+  clearGhost(levelId: string): void {
+    this.removeGhost(levelId);
   }
 
   /** Alias for clearAll, for callers that treat the store as a settings bag. */
