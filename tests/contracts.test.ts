@@ -125,6 +125,7 @@ test('rewindable and persistent state stay separate by type', () => {
   ]);
   assert.deepEqual(PersistentState.fields, [
     'player',
+    'chaser',
     'collectedSparks',
     'openedDoors',
     'activatedCheckpoints',
@@ -139,6 +140,7 @@ test('rewindable and persistent state stay separate by type', () => {
     projectiles: [],
   });
   assert.equal(persistent.player.x, 0);
+  assert.equal(persistent.chaser, null);
   assert.equal(persistent.deaths, 0);
   assert.equal(state.tick, 0);
   assert.equal(state.mode, 'day');

@@ -38,6 +38,7 @@ import { FALL_OUT_DEPTH, Sim } from './sim/Sim';
 import type { SimEvent } from './sim/events';
 import {
   createInitialSimState,
+  type ChaserState,
   type GameMode,
   type SimState,
 } from './sim/types';
@@ -384,6 +385,12 @@ interface HalfLightDebugApi {
   /** The sim's 360-tick history ring; null on shell/preview screens. */
   readonly rewindBuffer: Sim['rewindBuffer'] | null;
   readonly buffer: Sim['rewindBuffer'] | null;
+  /** The finale's un-rewindable pursuer; null on every other level/screen. */
+  readonly chaser: ChaserState | null;
+  getChaser(): ChaserState | null;
+  chaserX(): number | null;
+  /** Events emitted by the most recent tick/step, for DOM-only probes. */
+  readonly lastEvents: readonly SimEvent[];
   /** Ticks behind the write head for `tick` (oldest retained frame by default). */
   ageOf(tick?: number): number;
   readonly state: GameState | SimState;
@@ -544,6 +551,7 @@ function boot(): void {
   let postFxFallbackEnabled = settings.postFx;
   let tickCount = 0;
   let lastFrame: InputFrame = { ...IDLE_INPUT_FRAME };
+  let lastSimEvents: SimEvent[] = [];
   const history: InputFrame[] = [];
   const previewInput: PreviewInput = { jumpBufferTicks: 0 };
 
@@ -903,6 +911,7 @@ function boot(): void {
   }
 
   function resetCurrentLevel(): void {
+    lastSimEvents = [];
     if (activeSim && activeDef) {
       activeSim = new Sim(activeDef, {
         assist: saveStore.loadSettings().assist,
@@ -924,6 +933,7 @@ function boot(): void {
     const entry = getLevelEntry(safe + 1);
     audio.setMode('day', { playSfx: false });
     previewInput.jumpBufferTicks = 0;
+    lastSimEvents = [];
     activeSim = null;
     activeDef = null;
     if (entry?.def) {
@@ -1027,6 +1037,7 @@ function boot(): void {
     const audioState = audio.debugState();
     const simSnapshot = currentSimState();
     const persistent = simSnapshot.persistent;
+    const chaser = persistent.chaser ?? null;
     const debugElement = document.querySelector<HTMLElement>('#game-debug');
     if (debugElement) {
       // Keep the whole capped history so a one-tick tap (e.g. a quick
@@ -1050,6 +1061,9 @@ function boot(): void {
         openedDoors: [...persistent.openedDoors],
         activatedCheckpoints: [...persistent.activatedCheckpoints],
         crumbles: simSnapshot.world.crumbles.map((crumble) => ({ ...crumble })),
+        chaser: chaser ? { ...chaser } : null,
+        chaserX: chaser?.x ?? null,
+        lastEvents: [...lastSimEvents],
         respawn: activeSim?.respawnPosition ?? null,
         persistent: {
           deaths: persistent.deaths,
@@ -1057,6 +1071,7 @@ function boot(): void {
           collectedSparks: [...persistent.collectedSparks],
           openedDoors: [...persistent.openedDoors],
           activatedCheckpoints: [...persistent.activatedCheckpoints],
+          chaser: chaser ? { ...chaser } : null,
         },
         background: background(),
         ageOf: activeSim ? activeSim.ageOf() : 0,
@@ -1090,6 +1105,7 @@ function boot(): void {
     app?.setAttribute('data-deaths', String(persistent.deaths));
     app?.setAttribute('data-timer-ticks', String(persistent.timerTicks));
     app?.setAttribute('data-spark-mask', String(activeSim?.sparkMask ?? 0));
+    app?.setAttribute('data-chaser-x', chaser ? String(chaser.x) : '');
     app?.setAttribute('data-audio-mode', audioState.mode);
     app?.setAttribute('data-audio-muted', String(audioState.muted));
     app?.setAttribute('data-audio-volume', String(audioState.volume));
@@ -1112,6 +1128,7 @@ function boot(): void {
     if (!activeSim) return null;
     const before = activeSim.mode;
     const events = activeSim.tick(frame);
+    lastSimEvents = [...events];
     if (activeSim.mode !== before) {
       // Presentation follows the sim's accepted swap, not the raw press: a
       // cooldown-rejected press must not flip the palette.
@@ -1288,6 +1305,18 @@ function boot(): void {
       get buffer(): Sim['rewindBuffer'] | null {
         return activeSim?.rewindBuffer ?? null;
       },
+      get chaser(): ChaserState | null {
+        return activeSim?.state.persistent.chaser ?? null;
+      },
+      getChaser(): ChaserState | null {
+        return activeSim?.state.persistent.chaser ?? null;
+      },
+      chaserX(): number | null {
+        return activeSim?.state.persistent.chaser?.x ?? null;
+      },
+      get lastEvents(): readonly SimEvent[] {
+        return [...lastSimEvents];
+      },
       ageOf(tick?: number): number {
         if (!activeSim) return 0;
         return tick === undefined
@@ -1366,6 +1395,7 @@ function boot(): void {
       },
       tickSim(frame: Partial<InputFrame> = {}): SimEvent[] | null {
         const events = stepActiveSim(frame);
+        lastSimEvents = events ? [...events] : [];
         // Refresh HUD/debug DOM now so a read immediately after stepping
         // never observes the pre-step frame while the loop is paused.
         hud.update(currentSimState());
@@ -1395,6 +1425,9 @@ function boot(): void {
           // are recorded from rendered frames, not from sim ticks.
           drawFrame();
         }
+        // The whole step's events, not just the final tick's, so a DOM-only
+        // read after a scripted tape still sees ChaserEscaped/GoalReached.
+        lastSimEvents = [...events];
         hud.update(currentSimState());
         updateDebug({
           frame: { ...IDLE_INPUT_FRAME, ...frame },

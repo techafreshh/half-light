@@ -1,4 +1,5 @@
 import type {
+  ChaserState,
   CrumbleState,
   EnemyState,
   GameMode,
@@ -71,6 +72,18 @@ export function normalizeSimState(
   }
   persistent.deaths = finiteOr(persistent.deaths, 0);
   persistent.timerTicks = finiteOr(persistent.timerTicks, 0);
+  // The finale chaser is optional and persistent; a hand-built state may
+  // omit it entirely, in which case the renderer simply draws no shape.
+  const chaser = persistent.chaser as ChaserState | null | undefined;
+  if (chaser && typeof chaser === 'object') {
+    chaser.id = String(chaser.id ?? '');
+    chaser.x = finiteOr(chaser.x, 0);
+    chaser.y = finiteOr(chaser.y, 0);
+    chaser.direction = chaser.direction === -1 ? -1 : 1;
+    chaser.ticks = Math.max(0, finiteOr(chaser.ticks, 0));
+  } else if (chaser !== undefined && chaser !== null) {
+    persistent.chaser = null;
+  }
 
   const world = (target.world ??= {
     movers: [],

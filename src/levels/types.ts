@@ -66,6 +66,19 @@ export interface HintDef {
 }
 
 /**
+ * The finale's black shape. Unlike every other entity it is not authored as a
+ * path or a layer-bound body: it walks a straight line forward and ignores
+ * Day/Night because it lives outside the history the rewind ring records.
+ */
+export interface ChaserDef {
+  id: string;
+  start: Vec2;
+  speedTilesPerSecond: number;
+  /** Horizontal travel direction; the finale's shape advances right. */
+  direction?: -1 | 1;
+}
+
+/**
  * Authored level data. Levels are TypeScript modules so the static build needs
  * no fetch, and every entity has a stable string id for saves and ghost runs.
  */
@@ -83,6 +96,8 @@ export interface LevelDef {
   sparks: Vec2[];
   /** Ordered checkpoints; assist mode may add one extra later. */
   checkpoints: Vec2[];
+  /** The finale's persistent pursuer; absent on every other level. */
+  chaser?: ChaserDef | null;
   /** Optional spike/lava rects. Contact is lethal in either mode. */
   hazards?: Rect[];
   /** Alias some authored levels use for hazards; both are queried by Sim. */

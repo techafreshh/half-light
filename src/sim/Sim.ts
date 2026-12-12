@@ -10,6 +10,11 @@ import {
   updateCrumbles,
 } from '../entities/Crumble.ts';
 import {
+  chaserOverlapsPlayer,
+  createChaserState,
+  stepChaser,
+} from '../entities/Chaser.ts';
+import {
   createEnemyStates,
   updateEnemies,
   findEnemyHit,
@@ -47,6 +52,7 @@ import {
   type LevelInput,
 } from './World.ts';
 import type {
+  ChaserState,
   GameMode,
   PlayerState,
   RewindableState,
@@ -235,6 +241,9 @@ export class Sim {
     // Tick 0 is the stalker's opening patrol position, recorded with the
     // rest of the world so Night can rewind it back to the level start.
     state.world.enemies = createEnemyStates(this.world.level);
+    // The chaser is the one entity outside the ring: it starts at its
+    // authored position in persistent state and is never recorded.
+    state.persistent.chaser = createChaserState(this.world.level);
     this.syncCrumbleSolids(state);
     this.world.settlePlayer(state.persistent.player, state.mode);
     this.rewindBuffer.clear();
@@ -301,6 +310,17 @@ export class Sim {
   }
 
   /**
+   * The finale body advances on every tick, Day or Night. It is persistent
+   * state, so a Night frame restore above cannot pull it backward.
+   */
+  private advanceChaser(): void {
+    const def = this.world.level.chaser;
+    const chaser = this.state.persistent.chaser;
+    if (!def || !chaser) return;
+    stepChaser(chaser, def, this.state.mode);
+  }
+
+  /**
    * Refresh the World's entity-owned solids from the current snapshot slice.
    * Called after Night restores a frame and after every Day crumble update, so
    * collision reads exactly the entity state the snapshot records.
@@ -339,6 +359,19 @@ export class Sim {
 
   get player(): PlayerState {
     return this.state.persistent.player;
+  }
+
+  /** The finale chaser, or null on levels that do not author one. */
+  get chaser(): ChaserState | null {
+    return this.state.persistent.chaser;
+  }
+
+  get chaserState(): ChaserState | null {
+    return this.state.persistent.chaser;
+  }
+
+  getChaser(): ChaserState | null {
+    return this.state.persistent.chaser;
   }
 
   get playerState(): PlayerState {
@@ -567,6 +600,8 @@ export class Sim {
       });
     }
 
+    this.advanceChaser();
+
     this.state.tick += 1;
     this.state.persistent.timerTicks += 1;
 
@@ -575,6 +610,22 @@ export class Sim {
 
     if (enterGoal(this.state, this.world.level)) {
       events.push('DoorOpened', 'GoalReached');
+      // Crossing the goal is the escape route's end: on the finale the
+      // chaser is left behind rather than rewound away.
+      if (this.state.persistent.chaser) events.push('ChaserEscaped');
+    }
+
+    if (
+      this.state.status === 'playing' &&
+      this.state.persistent.chaser &&
+      chaserOverlapsPlayer(
+        this.state.persistent.chaser,
+        this.state.persistent.player,
+      )
+    ) {
+      this.beginDeath();
+      events.push('ChaserCaught');
+      return events;
     }
 
     if (this.state.status === 'playing' && this.touchesHazard()) {
@@ -699,6 +750,10 @@ export class Sim {
     this.state.world = cloneRewindableState(this.checkpointWorld);
     // Collision must follow the restored mover positions, not the pre-death ones.
     this.world.movers = this.state.world.movers;
+    // A death is a fresh chase: the un-rewindable body returns to its authored
+    // start with the run, so a respawn cannot be an immediate second catch.
+    // Night still cannot move it backward.
+    this.state.persistent.chaser = createChaserState(this.world.level);
     // The respawned snapshot owns the crumbles again, so collision must read
     // the restored integrity rather than the solids left over from the death.
     this.syncCrumbleSolids();
