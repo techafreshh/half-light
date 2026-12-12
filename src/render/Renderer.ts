@@ -604,9 +604,13 @@ export class Renderer {
     this.trailMaterial.dispose();
     this.wisp.dispose();
     // The shared replay wisp outlives this renderer: only dispose the player
-    // this renderer constructed, leaving caller-owned geometries and
-    // materials untouched.
+    // this renderer constructed. A caller-owned player is merely detached
+    // from this scene, leaving its geometries, materials and replay state
+    // untouched for its owner or a successor renderer.
     if (this.ownsGhostPlayer) this.ghostPlayer.dispose();
+    else if (this.ghostPlayer.group.parent === this.scene) {
+      this.scene.remove(this.ghostPlayer.group);
+    }
     this.postFx.dispose();
     this.three.dispose();
   }

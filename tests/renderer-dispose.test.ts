@@ -117,14 +117,26 @@ test('disposing a renderer leaves a caller-owned ghost player usable', () => {
     'postFx',
     'three',
   ]);
-  // The shared player stays attached to the scene it was rendered in but
-  // keeps its GL resources and replay state for its owner (main.ts) or a new
-  // renderer, which reparents the group on add.
-  assert.equal(ghostPlayer.group.parent, renderer.scene);
+  // The shared player is detached from the disposed scene but keeps its
+  // GL resources and replay state for its owner (main.ts) or a successor
+  // renderer.
+  assert.equal(ghostPlayer.group.parent, null);
   assert.equal(ghostPlayer.group.children.length, meshes);
   assert.equal(disposed.materials, 0);
   assert.equal(disposed.geometries, 0);
   assert.equal(ghostPlayer.hasGhost, true);
   assert.equal(ghostPlayer.update(2)?.x, 2);
   assert.equal(ghostPlayer.frameIndex, 2);
+  // A successor scene can adopt the same group without any resource loss.
+  const successor = new Scene();
+  successor.add(ghostPlayer.group);
+  assert.equal(ghostPlayer.group.parent, successor);
+  assert.equal(ghostPlayer.group.children.length, meshes);
+  assert.equal(disposed.materials, 0);
+  assert.equal(disposed.geometries, 0);
+  // And a second renderer dispose (now owning nothing) stays a no-op for it.
+  renderer.dispose();
+  assert.equal(disposed.materials, 0);
+  assert.equal(disposed.geometries, 0);
+  assert.equal(ghostPlayer.group.children.length, meshes);
 });
