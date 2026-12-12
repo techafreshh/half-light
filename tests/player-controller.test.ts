@@ -9,6 +9,7 @@ import {
   GRAVITY,
   JUMP_APEX_TILES,
   JUMP_BUFFER_TICKS,
+  MAX_FALL_SPEED,
   PLAYER_HEIGHT,
   PLAYER_WIDTH,
   RUN_SPEED,
@@ -261,6 +262,111 @@ test('axis-separated AABB stops horizontal movement at a wall', () => {
     'player right edge must not pass the wall',
   );
   assert.ok(sim.player.y > 0, 'wall collision must not sink the player');
+});
+
+test('a hand-set fall past terminal lands on the 1-tile floor', () => {
+  // The issue repro: vy = -300 used to jump the whole floor in one tick.
+  const sim = new Sim(createFlatLevel());
+  sim.setPlayer({ vy: -300 });
+  sim.tick({});
+  assert.equal(sim.player.grounded, true);
+  assert.equal(sim.player.vy, 0);
+  assert.ok(
+    Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9,
+    `y=${sim.player.y} must be back on the floor`,
+  );
+});
+
+test('a fall past terminal integrates at MAX_FALL_SPEED and never passes the floor', () => {
+  const sim = new Sim(createFlatLevel());
+  sim.setPlayer({ x: 0, y: 2, vy: -300, grounded: false });
+  sim.tick({});
+  assert.equal(sim.player.vy, -MAX_FALL_SPEED);
+  assert.ok(Math.abs(sim.player.y - 1.5) < 1e-9, `y=${sim.player.y}`);
+  assert.equal(sim.player.grounded, false);
+
+  for (let tick = 0; tick < 10; tick += 1) {
+    sim.tick({});
+    assert.ok(
+      sim.player.y >= PLAYER_HEIGHT / 2 - 1e-9,
+      `tick ${tick} put the player below the floor at y=${sim.player.y}`,
+    );
+  }
+  assert.equal(sim.player.grounded, true);
+  assert.equal(sim.player.vy, 0);
+  assert.ok(Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9);
+});
+
+test('moveAabb substepping stops a rush through a thin floor', () => {
+  const world = new World({
+    spawn: { x: 0, y: 0 },
+    solids: [{ x: -5, y: -1, width: 10, height: 1, mode: 'both' }],
+  });
+  const body = { x: -PLAYER_WIDTH / 2, y: 0, width: PLAYER_WIDTH, height: PLAYER_HEIGHT };
+  const result = world.moveAabb(body, 0, -3);
+  assert.equal(result.grounded, true);
+  assert.equal(result.hitY, true);
+  assert.equal(body.y, 0);
+});
+
+test('moveAabb substepping stops a rush through a thin ceiling', () => {
+  const world = new World({
+    spawn: { x: 0, y: 0 },
+    solids: [{ x: -5, y: 2, width: 10, height: 1, mode: 'both' }],
+  });
+  const body = { x: -PLAYER_WIDTH / 2, y: 0, width: PLAYER_WIDTH, height: PLAYER_HEIGHT };
+  const result = world.moveAabb(body, 0, 3);
+  assert.equal(result.ceiling, true);
+  assert.equal(result.hitY, true);
+  assert.equal(body.y, 1);
+});
+
+test('moveAabb substepping stops a rush through a thin wall', () => {
+  const world = new World({
+    spawn: { x: 0, y: 0 },
+    solids: [{ x: 2, y: 0, width: 1, height: 3, mode: 'both' }],
+  });
+  const body = { x: -PLAYER_WIDTH / 2, y: 0, width: PLAYER_WIDTH, height: PLAYER_HEIGHT };
+  const result = world.moveAabb(body, 5, 0);
+  assert.equal(result.hitX, true);
+  assert.ok(
+    Math.abs(body.x - (2 - PLAYER_WIDTH)) < 1e-9,
+    `body.x=${body.x} must sit against the wall face`,
+  );
+});
+
+test('an extreme hand-set vx stops at a thin wall', () => {
+  const level = createFlatLevel({
+    width: 20,
+    spawn: { x: -2, y: PLAYER_HEIGHT / 2 },
+  });
+  level.solids.push({ x: 1, y: 0, width: 0.5, height: 2, mode: 'both' });
+  const sim = new Sim(level);
+  sim.setPlayer({ x: -2, y: PLAYER_HEIGHT / 2, vx: 300, vy: 0, grounded: true });
+  sim.tick({ move: 1 });
+  assert.ok(
+    sim.player.x + PLAYER_WIDTH / 2 <= 1 + 1e-9,
+    `x=${sim.player.x} must not pass the wall`,
+  );
+  assert.equal(sim.player.vx, 0);
+  assert.ok(Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9);
+});
+
+test('a swap tick with an extreme fall freezes onto the floor and settles next tick', () => {
+  const sim = new Sim(createFlatLevel());
+  sim.setPlayer({ x: 0, y: 5, vy: -300, grounded: false });
+  sim.tick({ swapPressed: true });
+  assert.equal(sim.mode, 'night');
+  assert.equal(sim.player.grounded, true);
+  assert.ok(
+    Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9,
+    `swap tick y=${sim.player.y} must land on the floor`,
+  );
+
+  sim.tick({});
+  assert.equal(sim.player.vy, 0);
+  assert.equal(sim.player.grounded, true);
+  assert.ok(Math.abs(sim.player.y - PLAYER_HEIGHT / 2) < 1e-9);
 });
 
 test('mode-specific solids only collide in their layer', () => {

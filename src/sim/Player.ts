@@ -276,12 +276,16 @@ export function stepPlayer(
     const acceleration =
       (state.grounded ? GROUND_ACCELERATION : AIR_ACCELERATION) * dt;
     state.vx = approach(state.vx, targetSpeed, acceleration);
+    // Clamp the incoming velocity too, so a hand-set `vy` below terminal (which
+    // normal play never reaches) integrates as a terminal fall instead of a
+    // single-tick teleport. The outgoing clamp stays as the safety net.
+    const incomingVy = Math.max(state.vy, -MAX_FALL_SPEED);
     const gravity =
-      state.vy > 0 ? JUMP_RISE_GRAVITY : JUMP_FALL_GRAVITY;
-    let nextVy = state.vy - gravity * dt;
+      incomingVy > 0 ? JUMP_RISE_GRAVITY : JUMP_FALL_GRAVITY;
+    let nextVy = incomingVy - gravity * dt;
     if (nextVy < -MAX_FALL_SPEED) nextVy = -MAX_FALL_SPEED;
     // Trapezoidal integration makes the held-jump apex exactly v0^2 / 2g.
-    deltaY = (state.vy + nextVy) * 0.5 * dt;
+    deltaY = (incomingVy + nextVy) * 0.5 * dt;
     state.vy = nextVy;
     deltaX = state.vx * dt;
   }
