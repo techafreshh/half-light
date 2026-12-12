@@ -138,3 +138,56 @@ test('hide stops the title flicker timer and show resumes it', (t) => {
     title.destroy();
   }
 });
+
+test('explicit stopFlicker stays stopped across hide/show', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flickerIntervalMs: 520 });
+
+  try {
+    t.mock.timers.tick(520);
+    assert.equal(logoI.dataset.frame, '1');
+    title.stopFlicker();
+    title.hide().show();
+    t.mock.timers.tick(520 * 3);
+    assert.equal(logoI.dataset.frame, '1', 'show must not resurrect a stopped flicker');
+  } finally {
+    title.destroy();
+  }
+});
+
+test('startFlicker while hidden defers ticking until show', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flickerIntervalMs: 520 });
+
+  try {
+    title.hide();
+    title.startFlicker(200);
+    t.mock.timers.tick(1000);
+    assert.equal(logoI.dataset.frame, '0', 'hidden title must not tick');
+    title.show();
+    t.mock.timers.tick(200);
+    assert.equal(logoI.dataset.frame, '1', 'deferred flicker starts on show');
+  } finally {
+    title.destroy();
+  }
+});
+
+test('flicker:false stays off through show and mount', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flicker: false });
+
+  try {
+    title.hide().show();
+    title.mount(root);
+    t.mock.timers.tick(520 * 3);
+    assert.equal(logoI.dataset.frame, undefined, 'opted-out flicker never ticks');
+  } finally {
+    title.destroy();
+  }
+});

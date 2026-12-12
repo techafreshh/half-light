@@ -95,7 +95,9 @@ export class Title {
     }
     this.resolveElements(root);
     this.bindActions();
-    this.startFlicker(this.flickerIntervalMs);
+    if (this.flickerEnabled) {
+      this.startFlicker(this.flickerIntervalMs);
+    }
     return this;
   }
 
