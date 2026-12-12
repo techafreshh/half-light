@@ -9,6 +9,7 @@ import {
   sampleMoverPosition,
   stepMovers,
 } from '../src/entities/Mover.ts';
+import { level02Momentum } from '../src/levels/level-02-momentum.ts';
 import type { LevelDef, MoverDef } from '../src/levels/types.ts';
 import { Sim } from '../src/sim/Sim.ts';
 import { World } from '../src/sim/World.ts';
@@ -152,6 +153,48 @@ test('a World clone copies the live mover cycle and its collision', () => {
   assert.notEqual(clone.movers[0], world.movers[0]);
   assert.equal(clone.collides(live), true);
   assert.equal(clone.collides(authored), false);
+});
+
+test('a World clone reads the live Level 2 platform position, not its authored phase', () => {
+  const def = level02Momentum.movers[0];
+  const world = new World(level02Momentum);
+  advanceMover(world.movers[0], def, 60);
+  assert.equal(world.movers[0].x, 3.35);
+
+  const clone = new World(world);
+
+  assert.equal(clone.movers[0].x, 3.35);
+  assert.equal(clone.movers[0].phaseTicks, 60);
+  assert.notEqual(clone.movers[0].x, def.rect.x);
+  // The live platform spans 3.35..7.85; the authored one spans -0.3..4.2.
+  assert.equal(
+    clone.collides({ x: 7, y: 0.1, width: 0.2, height: 0.2 }),
+    true,
+  );
+  assert.equal(
+    clone.collides({ x: -0.2, y: 0.1, width: 0.2, height: 0.2 }),
+    false,
+  );
+});
+
+test('a World clone keeps a mover position assigned directly on the source', () => {
+  const world = new World(level02Momentum);
+  // Tools may park a platform by writing its state directly rather than by
+  // advancing its phase; the copy must keep that exact position instead of
+  // resampling the authored def at the recorded phase.
+  world.movers[0].x = 3.35;
+
+  const clone = new World(world);
+
+  assert.equal(clone.movers[0].x, 3.35);
+  assert.equal(
+    clone.collides({ x: 7, y: 0.1, width: 0.2, height: 0.2 }),
+    true,
+  );
+  assert.equal(
+    clone.collides({ x: -0.2, y: 0.1, width: 0.2, height: 0.2 }),
+    false,
+  );
 });
 
 test('a World clone advances independently of its source', () => {
