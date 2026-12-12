@@ -186,8 +186,8 @@ test('Night buffer is the sample-exact reverse of the Day buffer', () => {
   assert.equal(day.length, night.length);
 
   for (let channel = 0; channel < day.numberOfChannels; channel += 1) {
-    const dayData = day.getChannelData(channel);
-    const nightData = night.getChannelData(channel);
+    const dayData: Float32Array = day.getChannelData(channel);
+    const nightData: Float32Array = night.getChannelData(channel);
     for (let index = 0; index < 1000; index += 1) {
       assert.equal(
         nightData[index],
@@ -267,7 +267,7 @@ test('Night plays the reversed buffer and Day return pitch-slips to unity', () =
   const nightSource = engine.currentLoopSource;
   assert.ok(nightSource);
   assert.equal(nightSource.buffer, nightBuffer);
-  assert.equal(daySource.stoppedAt, 1);
+  assert.equal((daySource as FakeSource).stoppedAt, 1);
   assert.equal(engine.nightBuffer, nightBuffer, 'reversed buffer is not rebuilt');
 
   context.currentTime = 2;
@@ -275,7 +275,7 @@ test('Night plays the reversed buffer and Day return pitch-slips to unity', () =
   const returned = engine.currentLoopSource;
   assert.ok(returned);
   assert.equal(returned.buffer, engine.dayBuffer);
-  const rateEvents = returned.playbackRate.events;
+  const rateEvents = (returned.playbackRate as FakeParam).events;
   assert.equal(rateEvents[0]?.kind, 'set');
   assert.equal(rateEvents[0]?.value, DAY_RETURN_PITCH);
   assert.equal(rateEvents.at(-1)?.kind, 'ramp');

@@ -183,6 +183,7 @@ test('a scripted escape tape emits ChaserEscaped with GoalReached', () => {
   assert.ok(replay.includes('ChaserEscaped'));
   assert.equal(sim.state.status, 'complete');
   assert.equal(sim.state.persistent.deaths, 0);
+  assert.ok(sim.chaser);
   assert.ok(sim.chaser.x < sim.player.x, 'the runner is ahead of the shape');
 });
 

@@ -216,7 +216,7 @@ test('Level 9 enables its extra checkpoint mid-run without a reload', () => {
   assert.equal(sim.player.x, originalX, 'the mid-run toggle keeps the run');
   assert.equal(sim.state.tick, 0);
 
-  const extra = sim.assistCheckpoint;
+  const extra = sim.assistCheckpoint as Sim['assistCheckpoint'];
   assert.ok(extra);
   assert.deepEqual(sim.checkpoints.at(-1), extra);
   sim.setPlayer({ x: extra.x, y: extra.y });
