@@ -32,8 +32,8 @@ interface ChainStage {
 
 const CHAIN_STAGES: readonly ChainStage[] = [
   { jumpAt: 4.5, swapAt: 5.2 },
-  { jumpAt: 12, swapAt: 13.1 },
-  { jumpAt: 20, swapAt: 20.9 },
+  { jumpAt: 12, swapAt: 12.5 },
+  { jumpAt: 19, swapAt: 19.5 },
 ];
 
 /**
@@ -105,6 +105,31 @@ test('Level 8 is the registered chain of three fast-shrinking platforms', () => 
     assert.equal(platform.collapseDelaySeconds, 0.75);
     assert.equal(platform.mode, 'both');
   }
+
+  // Every platform starts where its layer wall ends and runs flush into the
+  // next wall (or the far shelf): the only void under a jump arc is the
+  // one-tile wall footprint, so late jumps and late swaps still land.
+  const walls = level08Chain.solids
+    .filter((solid) => solid.mode === 'day' || solid.mode === 'night')
+    .sort((a, b) => a.x - b.x);
+  assert.equal(walls.length, 3, 'one layer wall per platform');
+  const farShelf = level08Chain.solids.find(
+    (solid) => solid.mode === 'both' && solid.x > walls[2].x,
+  );
+  assert.ok(farShelf, 'the far landing shelf follows the third wall');
+  level08Chain.crumbles.forEach((platform, index) => {
+    const wall = walls[index];
+    assert.equal(
+      platform.rect.x,
+      wall.x + wall.width,
+      `${platform.id} starts at its wall's far edge`,
+    );
+    assert.equal(
+      platform.rect.x + platform.rect.width,
+      index < walls.length - 1 ? walls[index + 1].x : farShelf.x,
+      `${platform.id} ends flush with the next surface`,
+    );
+  });
 
   const chasmStart = Math.min(
     ...level08Chain.crumbles.map((platform) => platform.rect.x),
@@ -179,6 +204,58 @@ test('the scripted Level 8 tape makes three mid-air swaps and reaches the goal',
   assert.equal(replay.state.persistent.deaths, 0);
 });
 
+/**
+ * Wall-timed line: run into each barrier, jump from its face, and swap
+ * mid-air while the wall is still ahead. This is the latest reasonable
+ * execution of every jump and swap in the chain.
+ */
+function runWallTimedLine(): { reached: boolean; swaps: number; deaths: number } {
+  const sim = new Sim(level08Chain);
+  const walls = level08Chain.solids.filter(
+    (solid) => solid.mode === 'day' || solid.mode === 'night',
+  );
+  const wallAhead = (maxDist: number) =>
+    walls.some(
+      (wall) =>
+        wall.mode === sim.mode &&
+        wall.x - (sim.player.x + 0.35) > -0.1 &&
+        wall.x - (sim.player.x + 0.35) <= maxDist,
+    );
+  let jumpHeldTicks = 0;
+  let swaps = 0;
+  for (let tick = 0; tick < 1800; tick += 1) {
+    if (jumpHeldTicks > 0) jumpHeldTicks -= 1;
+    let jumpPressed = false;
+    let swapPressed = false;
+    if (sim.player.grounded && wallAhead(0.05)) {
+      jumpPressed = true;
+      jumpHeldTicks = 25;
+    } else if (!sim.player.grounded && wallAhead(1)) {
+      swapPressed = true;
+    }
+    const events = sim.tick({
+      move: 1,
+      jumpPressed,
+      jumpHeld: jumpHeldTicks > 0 || jumpPressed,
+      swapPressed,
+    });
+    if (events.includes('SwappedNight') || events.includes('SwappedDay')) {
+      swaps += 1;
+    }
+    if (events.includes('GoalReached')) {
+      return { reached: true, swaps, deaths: sim.state.persistent.deaths };
+    }
+  }
+  return { reached: false, swaps, deaths: sim.state.persistent.deaths };
+}
+
+test('a wall-timed line jumps at each barrier face and still finishes', () => {
+  const { reached, swaps, deaths } = runWallTimedLine();
+  assert.equal(reached, true, 'waiting at the wall then jumping must still land');
+  assert.equal(swaps, 3, 'the wall-timed line spends exactly three swaps');
+  assert.equal(deaths, 0, 'the latest reasonable line never falls in the chasm');
+});
+
 test('a chasm fall respawns at the pre-chasm checkpoint inside 500 ms', () => {
   const sim = new Sim(level08Chain);
   for (let tick = 0; tick < 70; tick += 1) sim.tick(RUN);
@@ -187,8 +264,10 @@ test('a chasm fall respawns at the pre-chasm checkpoint inside 500 ms', () => {
   assert.deepEqual(sim.respawnPosition, lip);
   assert.equal(sim.state.persistent.activatedCheckpoints.length, 2);
 
-  // Step into the gap between the near shelf and the first platform.
-  sim.setPlayer({ x: 7.5, y: 0.5, vx: 0, vy: 0, grounded: false });
+  // Step into the chasm gap between the first platform end (x=13) and the
+  // second platform start (x=14). In Day the night wall on that footprint is
+  // absent, so the fall goes straight to the kill plane.
+  sim.setPlayer({ x: 13.5, y: 0.5, vx: 0, vy: 0, grounded: false });
   let deathTick = -1;
   for (let tick = 0; tick < 120 && deathTick < 0; tick += 1) {
     if (sim.tick(IDLE).includes('Died')) deathTick = sim.tickCount;

@@ -9,6 +9,14 @@ import type { LevelDef } from './types.ts';
  * Day -> Night at the first wall, Night -> Day at the second, Day -> Night at
  * the third. The last jump is a plain run to the far shelf.
  *
+ * Each platform starts exactly where its wall ends and runs flush into the
+ * next wall (or the far shelf), so the only void under a jump arc is the
+ * one-tile wall footprint: a run that waits at the barrier and jumps late,
+ * swaps well after the apex, or takes a short hop still lands on the next
+ * platform instead of falling through a second gap. The seven-tile spacing
+ * also keeps a held jump (about 4.5 tiles) from skipping a platform, so the
+ * crossing always spends its three swaps in order.
+ *
  * The platforms are all-mode crumbles so a stepped platform always drains its
  * integrity in Day, and the checkpoint at the chasm lip means a missed swap
  * costs one 60 ms freeze, not the run from spawn.
@@ -22,12 +30,13 @@ export const level08Chain: LevelDef = {
     // Near shelf and far landing shelf; the chasm between them has no floor,
     // so `fallOutY` drops the kill plane far below every platform top.
     { x: -12, y: -1, width: 18, height: 1, mode: 'both' },
-    { x: 30, y: -1, width: 16, height: 1, mode: 'both' },
-    // Layer walls: each is taller than a held jump and sits one tile before
-    // the next platform, so the only way through is the matching mid-air swap.
+    { x: 27, y: -1, width: 19, height: 1, mode: 'both' },
+    // Layer walls: each is taller than a held jump and ends where the next
+    // platform begins, so the only way through is the matching mid-air swap
+    // and the landing after it starts a single tile past the barrier face.
     { x: 6, y: -1, width: 1, height: 7, mode: 'day' },
-    { x: 14, y: -1, width: 1, height: 7, mode: 'night' },
-    { x: 22, y: -1, width: 1, height: 7, mode: 'day' },
+    { x: 13, y: -1, width: 1, height: 7, mode: 'night' },
+    { x: 20, y: -1, width: 1, height: 7, mode: 'day' },
     // Stops an overshoot after the goal instead of running off the far edge.
     { x: 44, y: 0, width: 2, height: 4, mode: 'both' },
   ],
@@ -37,19 +46,19 @@ export const level08Chain: LevelDef = {
     // slow enough that a jump taken as you land still clears the wall.
     {
       id: 'chain-1',
-      rect: { x: 8, y: -0.4, width: 6, height: 0.4 },
+      rect: { x: 7, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
     {
       id: 'chain-2',
-      rect: { x: 16, y: -0.4, width: 6, height: 0.4 },
+      rect: { x: 14, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
     {
       id: 'chain-3',
-      rect: { x: 24, y: -0.4, width: 6, height: 0.4 },
+      rect: { x: 21, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
@@ -57,9 +66,9 @@ export const level08Chain: LevelDef = {
   enemies: [],
   emitters: [],
   sparks: [
-    { x: 10.5, y: 2.7 },
-    { x: 18.5, y: 2.7 },
-    { x: 26.5, y: 2.7 },
+    { x: 10, y: 2.7 },
+    { x: 17, y: 2.7 },
+    { x: 24, y: 2.7 },
   ],
   // The spawn checkpoint activates on tick 0; the lip checkpoint is the
   // pre-chasm retry point once the run has walked the near shelf.
