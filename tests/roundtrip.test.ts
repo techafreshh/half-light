@@ -349,3 +349,38 @@ test('roundtrip invariant: a real Sim rewinds two seconds and re-simulates the i
     { x: players[T].x, y: players[T].y },
   );
 });
+
+test('roundtrip invariant: Sim Night rewinds two seconds and Day replay restores the world', () => {
+  // Same pure-Day Level 7 window as above, but driven through the real swap
+  // mechanic instead of a hand-seeded buffer snapshot. Night never rewinds
+  // the player, so only the world is asserted: 120 Night ticks step it back
+  // exactly two seconds, and replaying the recorded Day inputs after swapping
+  // back must reproduce the original tick-T world frame for frame.
+  const T = 300;
+  const K = 120;
+  const live = new Sim(level07Window);
+  const worlds = new Array<RewindableState>(T + 1);
+
+  for (let tick = 1; tick <= T; tick += 1) {
+    live.tick(level07Tape[tick - 1]);
+    worlds[tick] = cloneRewindableState(live.state.world);
+  }
+
+  live.tick(createInputFrame({ move: 1, swapPressed: true }));
+  for (let step = 1; step < K; step += 1) {
+    live.tick(createInputFrame({ move: 1 }));
+  }
+  assert.equal(live.state.mode, 'night');
+  assert.equal(live.rewindBuffer.cursorTick, T - K);
+  assert.deepEqual(live.state.world, worlds[T - K]);
+
+  // The swap-back tick replays recorded tick T - K + 1; the loop then plays
+  // the remaining recorded ticks through T (tape indices are zero-based).
+  live.tick(createInputFrame({ move: 1, swapPressed: true }));
+  for (let tick = T - K + 1; tick <= T - 1; tick += 1) {
+    live.tick(level07Tape[tick]);
+  }
+
+  assert.equal(live.state.mode, 'day');
+  assert.deepEqual(live.state.world, worlds[T]);
+});

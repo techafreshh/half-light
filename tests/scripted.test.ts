@@ -84,21 +84,26 @@ test('30, 60 and 144 Hz accumulator stepping produce the same final state', () =
         baseline.sim.state.world,
         `Level ${levelNumber} world at ${run.refreshRate} Hz`,
       );
+      assert.deepEqual(
+        run.sim.state,
+        baseline.sim.state,
+        `Level ${levelNumber} full state at ${run.refreshRate} Hz`,
+      );
     }
   }
 });
 
-test('src/sim and src/entities contain no ambient Math.random', () => {
+test('src/sim and src/entities contain no ambient Math.random or wall-clock reads', () => {
   const matches: string[] = [];
   for (const directory of ['../src/sim', '../src/entities']) {
     for (const file of sourceFiles(fileURLToPath(new URL(directory, import.meta.url)))) {
       const lines = readFileSync(file, 'utf8').split('\n');
       for (let line = 0; line < lines.length; line += 1) {
-        if (/Math\s*\.\s*random/.test(lines[line])) {
+        if (/Math\s*\.\s*random|Date\s*\.\s*now|performance\s*\.\s*now/.test(lines[line])) {
           matches.push(`${file}:${line + 1}`);
         }
       }
     }
   }
-  assert.deepEqual(matches, [], 'simulation and entity code must use seeded RNG only');
+  assert.deepEqual(matches, [], 'simulation and entity code must use seeded RNG and fixed ticks only');
 });
