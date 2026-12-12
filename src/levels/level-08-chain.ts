@@ -37,19 +37,19 @@ export const level08Chain: LevelDef = {
     // slow enough that a jump taken as you land still clears the wall.
     {
       id: 'chain-1',
-      rect: { x: 8, y: -0.4, width: 5, height: 0.4 },
+      rect: { x: 8, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
     {
       id: 'chain-2',
-      rect: { x: 16, y: -0.4, width: 5, height: 0.4 },
+      rect: { x: 16, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
     {
       id: 'chain-3',
-      rect: { x: 24, y: -0.4, width: 5, height: 0.4 },
+      rect: { x: 24, y: -0.4, width: 6, height: 0.4 },
       collapseDelaySeconds: 0.75,
       mode: 'both',
     },
