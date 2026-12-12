@@ -9,6 +9,7 @@ import Game, {
   createGame,
   isGameState,
 } from '../src/game/Game.ts';
+import { LEVEL_COUNT } from '../src/levels/index.ts';
 import { createInputFrame } from '../src/input/InputFrame.ts';
 
 test('the shell starts on Title and exposes every screen', () => {
@@ -98,16 +99,52 @@ test('restart returns from Paused and stays Playing when already playing', () =>
   assert.equal(notifications, 2);
 });
 
-test('Complete leads to Epilogue and Epilogue can replay or return', () => {
-  const game = new Game({ initialState: 'playing' });
+test('Next on an early level advances instead of skipping to the epilogue', () => {
+  const game = new Game({
+    initialState: 'complete',
+    levelIndex: 0,
+    levelCount: 3,
+  });
+  assert.equal(game.hasNextLevel, true);
+  assert.equal(game.next(), true);
+  assert.equal(game.state, 'playing');
+  assert.equal(game.levelIndex, 1);
+  assert.equal(game.previousState, 'complete');
+
   assert.equal(game.completeLevel(), true);
-  assert.equal(game.state, 'complete');
+  assert.equal(game.next(), true);
+  assert.equal(game.state, 'playing');
+  assert.equal(game.levelIndex, 2);
+  assert.equal(game.hasNextLevel, false);
+
+  assert.equal(game.completeLevel(), true);
+  assert.equal(game.next(), true);
+  assert.equal(game.state, 'epilogue');
+  assert.equal(game.levelIndex, 2);
+  assert.equal(game.previousState, 'complete');
+  assert.equal(game.transition('complete'), false);
+});
+
+test('the finale lands on Epilogue and Epilogue can replay or return', () => {
+  const game = new Game({
+    initialState: 'complete',
+    levelIndex: LEVEL_COUNT - 1,
+  });
+  assert.equal(game.levelCount, LEVEL_COUNT);
+  assert.equal(game.hasNextLevel, false);
   assert.equal(game.next(), true);
   assert.equal(game.state, 'epilogue');
   assert.equal(game.previousState, 'complete');
   assert.equal(game.transition('complete'), false);
   assert.equal(game.start(0), true);
   assert.equal(game.state, 'playing');
+});
+
+test('levelCount defaults to the ordered registry and never drops below one', () => {
+  assert.equal(new Game().levelCount, LEVEL_COUNT);
+  assert.equal(new Game({ levelCount: 0 }).levelCount, 1);
+  assert.equal(new Game({ levelCount: -4 }).levelCount, 1);
+  assert.equal(new Game({ levelCount: 3 }).levelCount, 3);
 });
 
 test('invalid transitions and actions are rejected without changing state', () => {
@@ -120,6 +157,15 @@ test('invalid transitions and actions are rejected without changing state', () =
   assert.equal(game.state, 'title');
   assert.equal(game.dispatch('unknown'), false);
   assert.equal(game.state, 'title');
+
+  const playing = new Game({
+    initialState: 'playing',
+    levelIndex: 2,
+    levelCount: 4,
+  });
+  assert.equal(playing.next(), false, 'Next only advances the completion card');
+  assert.equal(playing.state, 'playing');
+  assert.equal(playing.levelIndex, 2);
 });
 
 test('dispatch maps UI actions onto the same transitions', () => {
@@ -161,4 +207,31 @@ test('subscribers and the onChange option both observe state changes', () => {
     ['paused', 'playing'],
   ]);
   assert.equal(game.snapshot().previousState, 'playing');
+});
+
+test('the change listener sees the incremented level when Next advances', () => {
+  const seen: Array<[GameState, number]> = [];
+  const game = new Game({
+    initialState: 'complete',
+    levelIndex: 0,
+    levelCount: 2,
+    onChange: (state, _previous, snapshot) => {
+      seen.push([state, snapshot.levelIndex]);
+    },
+  });
+  assert.equal(game.next(), true);
+  assert.deepEqual(seen, [['playing', 1]]);
+});
+
+test("dispatch('next') shares the Next level progression", () => {
+  const game = new Game({ levelCount: 2 });
+  assert.equal(game.start(0), true);
+  assert.equal(game.dispatch('complete'), true);
+  assert.equal(game.dispatch('next'), true);
+  assert.equal(game.state, 'playing');
+  assert.equal(game.levelIndex, 1);
+
+  assert.equal(game.dispatch('complete'), true);
+  assert.equal(game.dispatch('next'), true);
+  assert.equal(game.state, 'epilogue');
 });

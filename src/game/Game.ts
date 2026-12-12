@@ -1,3 +1,4 @@
+import { LEVEL_COUNT } from '../levels/index.ts';
 import type { InputFrame } from '../input/InputFrame';
 
 /**
@@ -95,6 +96,8 @@ export type GameChangeListener = (
 export interface GameOptions {
   initialState?: GameState;
   levelIndex?: number;
+  /** Ordered level count for Next; defaults to the authored registry. */
+  levelCount?: number;
   assist?: boolean;
   onChange?: GameChangeListener;
 }
@@ -128,6 +131,7 @@ export class Game {
   private stateValue: GameState;
   private previousStateValue: GameState | null = null;
   private levelIndexValue: number;
+  private levelCountValue: number;
   private assistValue: boolean;
   private readonly listeners = new Set<GameChangeListener>();
   private readonly onChange?: GameChangeListener;
@@ -137,6 +141,10 @@ export class Game {
     this.levelIndexValue = Math.max(
       0,
       Math.trunc(options.levelIndex ?? 0),
+    );
+    this.levelCountValue = Math.max(
+      1,
+      Math.trunc(options.levelCount ?? LEVEL_COUNT) || 1,
     );
     this.assistValue = options.assist === true;
     this.onChange = options.onChange;
@@ -173,6 +181,16 @@ export class Game {
 
   get level(): number {
     return this.levelIndexValue;
+  }
+
+  /** Ordered level count the shell is playing through. */
+  get levelCount(): number {
+    return this.levelCountValue;
+  }
+
+  /** True when Next from the completed level has a level to move to. */
+  get hasNextLevel(): boolean {
+    return this.levelIndexValue + 1 < this.levelCountValue;
   }
 
   /** Assist is a shell setting; the speed scale and sim depth derive from it. */
@@ -344,8 +362,16 @@ export class Game {
     return this.showEpilogue();
   }
 
-  /** Advance the completion card; the finale ends on the epilogue screen. */
+  /**
+   * Advance the completion card. An early level moves the run to the next one;
+   * only the last level in `levelCount` ends on the epilogue screen.
+   */
   next(): boolean {
+    if (this.stateValue !== 'complete') return false;
+    if (this.hasNextLevel) {
+      this.setLevel(this.levelIndexValue + 1);
+      return this.transition('playing');
+    }
     return this.transition('epilogue');
   }
 
