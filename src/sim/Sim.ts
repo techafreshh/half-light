@@ -238,6 +238,10 @@ export class Sim {
     return this.assistValue;
   }
 
+  set assist(enabled: boolean) {
+    this.setAssist(enabled);
+  }
+
   get assistEnabled(): boolean {
     return this.assistValue;
   }

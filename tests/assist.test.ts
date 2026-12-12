@@ -13,6 +13,7 @@ import {
   LEVEL_REGISTRY,
   assistCheckpointForLevel,
 } from '../src/levels/index.ts';
+import { GhostRecorder } from '../src/ghost/GhostRecorder.ts';
 import { level09Knot } from '../src/levels/level-09-knot.ts';
 import {
   ASSIST_REWIND_CAPACITY,
@@ -162,7 +163,43 @@ test('every authored level defines an alternate Assist checkpoint', () => {
     assert.equal(sim.checkpoints.length, entry.def.checkpoints.length + 1);
     assert.deepEqual(sim.checkpoints.at(-1), point);
     assert.equal(sim.rewindBuffer.capacity, 600);
+    // The alternate point is real geometry: standing on it touches it.
+    sim.setPlayer({ x: point.x, y: point.y, vx: 0, vy: 0 });
+    assert.ok(
+      sim.tick({}).includes('Checkpoint'),
+      `${entry.id} Assist checkpoint must be collidable`,
+    );
+    assert.deepEqual(sim.respawnPosition, point);
   }
+});
+
+test('assignment toggles Assist and resizes the ring like the setters do', () => {
+  const sim = new Sim(level09Knot);
+  sim.assist = true;
+  assert.equal(sim.assist, true);
+  assert.equal(sim.rewindBuffer.capacity, 600);
+  assert.equal(sim.checkpoints.length, 2);
+  sim.assist = false;
+  assert.equal(sim.assist, false);
+  assert.equal(sim.rewindBuffer.capacity, 360);
+
+  const buffer = new RewindBuffer(REWIND_CAPACITY);
+  buffer.capacity = ASSIST_REWIND_CAPACITY;
+  assert.equal(buffer.capacity, 600);
+
+  const game = new Game();
+  game.assist = true;
+  assert.equal(game.timeScale, 0.75);
+});
+
+test('a ghost recorded with a mid-run Assist toggle stays flagged', () => {
+  const recorder = new GhostRecorder({ levelId: 'level-09-the-knot' });
+  recorder.record(0, 0);
+  assert.equal(recorder.setAssist(true), true);
+  assert.equal(recorder.setAssist(false), true, 'the flag latches for the run');
+  const ghost = recorder.finish(1000);
+  assert.equal(ghost.assist, true);
+  assert.equal(recorder.assist, true);
 });
 
 test('Level 9 enables its extra checkpoint mid-run without a reload', () => {

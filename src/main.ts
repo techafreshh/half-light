@@ -724,6 +724,7 @@ function boot(): void {
     // enables/removes the extra checkpoint, while the loop reads the new wall
     // scale on its next frame.
     activeSim?.setAssist(settings.assist);
+    ghostRecorder?.setAssist(settings.assist);
     if (settings.assist && activeSim) assistUsed = true;
     game.setAssist(settings.assist);
     renderer?.setAssistCheckpoint(activeSim?.assistCheckpoint ?? null);
@@ -950,6 +951,7 @@ function boot(): void {
         saveStore.saveBest(best);
         // The PB ghost replaces the stored slot only when it is strictly
         // faster; a tied or slower run leaves the old replay untouched.
+        ghostRecorder?.setAssist(entry.assist);
         if (ghostRecorder?.save(saveStore, entry.timeMs)) {
           activeGhost = saveStore.loadGhost(slot.id);
           ghostPlayer.load(activeGhost);
@@ -1458,6 +1460,7 @@ function boot(): void {
       },
       saveGhost(timeMs?: number): boolean {
         if (!ghostRecorder) return false;
+        ghostRecorder.setAssist(Boolean(activeSim?.assist) || assistUsed);
         const saved = ghostRecorder.save(
           saveStore,
           timeMs ?? ghostRecorder.timeMs,

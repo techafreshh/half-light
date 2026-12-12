@@ -115,6 +115,10 @@ export class RewindBuffer {
     return this.capacityValue;
   }
 
+  set capacity(capacityTicks: number) {
+    this.setCapacity(capacityTicks);
+  }
+
   /** Assist-depth ring (600 ticks) without repeating the capacity literal. */
   static assist(): RewindBuffer {
     return new RewindBuffer(ASSIST_REWIND_CAPACITY);
