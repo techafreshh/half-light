@@ -1,4 +1,4 @@
-import type { EnemyDef, LevelDef, Rect, Vec2 } from '../levels/types.ts';
+import type { EnemyDef, Rect, Vec2 } from '../levels/types.ts';
 import { SIM_TICK_RATE, SIM_TICK_SECONDS } from '../sim/Player.ts';
 import type {
   EnemyState,
@@ -222,14 +222,22 @@ export function createEnemyState(def: EnemyDef): EnemyState {
   };
 }
 
-export function createEnemyStates(
-  defsOrLevel: readonly EnemyDef[] | Pick<LevelDef, 'enemies'>,
-): EnemyState[] {
-  const levelLike = defsOrLevel as { enemies?: readonly EnemyDef[] };
-  const defs = Array.isArray(defsOrLevel)
+/** Level-ish shape for callers that pass a level or its enemy list. */
+export type EnemyLevel = { enemies?: readonly EnemyDef[] };
+
+function enemyDefs(
+  defsOrLevel?: EnemyLevel | readonly EnemyDef[],
+): readonly EnemyDef[] {
+  const levelLike = defsOrLevel as EnemyLevel | undefined;
+  return Array.isArray(defsOrLevel)
     ? defsOrLevel
     : (levelLike?.enemies ?? []);
-  return defs.map(createEnemyState);
+}
+
+export function createEnemyStates(
+  defsOrLevel: EnemyLevel | readonly EnemyDef[],
+): EnemyState[] {
+  return enemyDefs(defsOrLevel).map(createEnemyState);
 }
 
 /** Enemies exist only in their authored layer; `both` is the default. */
@@ -239,6 +247,22 @@ export function isEnemyInMode(
 ): boolean {
   const defMode = def?.mode ?? 'both';
   return defMode === 'both' || defMode === mode;
+}
+
+/**
+ * Runtime states carry no layer of their own: the authored def with the same
+ * id decides, exactly as the renderer resolves visibility. A state whose id
+ * has no def counts as `both`, matching `isEnemyInMode(undefined, mode)`.
+ */
+export function isEnemyStateInMode(
+  state: Pick<EnemyState, 'id'>,
+  levelOrDefs: EnemyLevel | readonly EnemyDef[] | undefined,
+  mode: GameMode,
+): boolean {
+  const def = enemyDefs(levelOrDefs).find(
+    (candidate) => candidate.id === state.id,
+  );
+  return isEnemyInMode(def, mode);
 }
 
 /**
@@ -317,13 +341,10 @@ export function stepEnemy(
 /** Apply each level enemy path to its matching runtime state. */
 export function updateEnemies(
   world: RewindableState,
-  levelOrDefs: Pick<LevelDef, 'enemies'> | readonly EnemyDef[],
+  levelOrDefs: EnemyLevel | readonly EnemyDef[],
   argument?: EnemyStepArg,
 ): EnemyState[] {
-  const levelLike = levelOrDefs as { enemies?: readonly EnemyDef[] };
-  const defs = Array.isArray(levelOrDefs)
-    ? levelOrDefs
-    : (levelLike?.enemies ?? []);
+  const defs = enemyDefs(levelOrDefs);
   const { mode, ticks } = resolveEnemyStep(argument);
   const states: EnemyState[] = [];
   for (const def of defs) {
@@ -364,25 +385,44 @@ export function playerTouchesEnemy(
   return enemyOverlapsPlayer(enemy, player);
 }
 
-/** First enemy touching the player, or null. */
+/**
+ * First enemy touching the player, or null. Passing a mode scopes the hit to
+ * the level's authored layer; without it every state counts as `both`.
+ */
 export function findEnemyHit(
   enemies: readonly EnemyState[],
   player: PlayerState,
+  levelOrDefs?: EnemyLevel | readonly EnemyDef[],
+  mode?: GameMode,
 ): EnemyState | null {
   for (const enemy of enemies) {
-    if (enemyOverlapsPlayer(enemy, player)) return enemy;
+    if (!enemyOverlapsPlayer(enemy, player)) continue;
+    if (mode !== undefined && !isEnemyStateInMode(enemy, levelOrDefs, mode)) {
+      continue;
+    }
+    return enemy;
   }
   return null;
 }
 
 /**
- * Enemy contact is lethal in both layers: the same body that kills in Day is
- * still there while it retreats in Night. Returns the killing enemy only on
- * the transition into death, so a tick loop emits `Died` once.
+ * Enemy contact is lethal only in its authored layer: a `day`/`night` body is
+ * inert on the other layer, while `both`/unset bodies stay lethal in Day and
+ * Night. Pass the level to enable the layer rule; without it every state
+ * counts as `both`. Returns the killing enemy only on the transition into
+ * death, so a tick loop emits `Died` once.
  */
-export function killPlayerByEnemy(state: SimState): EnemyState | null {
+export function killPlayerByEnemy(
+  state: SimState,
+  levelOrDefs?: EnemyLevel | readonly EnemyDef[],
+): EnemyState | null {
   if (state.status !== 'playing') return null;
-  const hit = findEnemyHit(state.world.enemies, state.persistent.player);
+  const hit = findEnemyHit(
+    state.world.enemies,
+    state.persistent.player,
+    levelOrDefs,
+    state.mode,
+  );
   if (!hit) return null;
   state.status = 'dead';
   state.persistent.deaths += 1;
@@ -401,6 +441,7 @@ export const Enemy = {
   directionAt: enemyDirectionAt,
   pathTicksAt: enemyPathTicksAt,
   inMode: isEnemyInMode,
+  stateInMode: isEnemyStateInMode,
   create: createEnemyState,
   createAll: createEnemyStates,
   step: stepEnemy,
@@ -432,6 +473,7 @@ export const enemyAabb = enemyRect;
 export const enemyHit = findEnemyHit;
 export const enemyHitsPlayer = findEnemyHit;
 export const enemyCollision = enemyOverlapsPlayer;
+export const enemyStateInMode = isEnemyStateInMode;
 export const hitPlayerWithEnemy = killPlayerByEnemy;
 export const applyEnemyHits = killPlayerByEnemy;
 export { SIM_TICK_SECONDS as ENEMY_TICK_SECONDS };
