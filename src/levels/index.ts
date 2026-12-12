@@ -6,6 +6,7 @@ import { level04Stalker } from './level-04-stalker.ts';
 import { level05Bridge } from './level-05-bridge.ts';
 import { level06Cannon } from './level-06-cannon.ts';
 import { level07Window } from './level-07-window.ts';
+import { level08Chain } from './level-08-chain.ts';
 import { level09Knot } from './level-09-knot.ts';
 import { level10Finale } from './level-10-finale.ts';
 
@@ -46,6 +47,12 @@ export {
   LEVEL_07_THE_WINDOW,
 } from './level-07-window.ts';
 export {
+  level08Chain,
+  level8Chain,
+  LEVEL_08_CHAIN,
+  LEVEL_08_THE_CHAIN,
+} from './level-08-chain.ts';
+export {
   level09Knot,
   level9Knot,
   LEVEL_09_KNOT,
@@ -81,7 +88,7 @@ export const LEVEL_REGISTRY: readonly LevelEntry[] = [
   { level: 5, id: 'level-05-the-bridge', name: 'The bridge', def: level05Bridge },
   { level: 6, id: 'level-06-the-cannon', name: 'The cannon', def: level06Cannon },
   { level: 7, id: 'level-07-the-window', name: 'The window', def: level07Window },
-  { level: 8, id: 'level-08-the-chain', name: 'The chain', def: null },
+  { level: 8, id: 'level-08-the-chain', name: 'The chain', def: level08Chain },
   { level: 9, id: 'level-09-the-knot', name: 'The knot', def: level09Knot },
   { level: 10, id: 'level-10-the-finale', name: 'The finale', def: level10Finale },
 ];
