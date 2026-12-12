@@ -529,6 +529,24 @@ test('a World clone keeps the live crumble collision surface', () => {
   assert.equal(collidesWithBridge(clone), true);
 });
 
+test('a World clone copies live dynamic solids independently of the source', () => {
+  const world = new World(level05Bridge);
+  // The intact bridge solid the bare World starts with, moved live.
+  world.dynamicSolids[0].x += 10;
+  const sourceX = world.dynamicSolids[0].x;
+
+  const clone = new World(world);
+
+  assert.deepEqual(clone.dynamicSolids, world.dynamicSolids);
+  assert.notEqual(clone.dynamicSolids, world.dynamicSolids);
+  assert.notEqual(clone.dynamicSolids[0], world.dynamicSolids[0]);
+  // Mutating either side's live solids after the copy leaves the other be.
+  clone.dynamicSolids[0].x += 10;
+  world.dynamicSolids[0].x += 10;
+  assert.equal(clone.dynamicSolids[0].x, sourceX + 10);
+  assert.equal(world.dynamicSolids[0].x, sourceX + 10);
+});
+
 test('a bare World collides with the intact bridge until refreshed', () => {
   const world = new World(level05Bridge);
   assert.equal(world.collides(bridge.rect), true);

@@ -177,6 +177,26 @@ test('a World clone reads the live Level 2 platform position, not its authored p
   );
 });
 
+test('a World clone keeps a mover position assigned directly on the source', () => {
+  const world = new World(level02Momentum);
+  // Tools may park a platform by writing its state directly rather than by
+  // advancing its phase; the copy must keep that exact position instead of
+  // resampling the authored def at the recorded phase.
+  world.movers[0].x = 3.35;
+
+  const clone = new World(world);
+
+  assert.equal(clone.movers[0].x, 3.35);
+  assert.equal(
+    clone.collides({ x: 7, y: 0.1, width: 0.2, height: 0.2 }),
+    true,
+  );
+  assert.equal(
+    clone.collides({ x: -0.2, y: 0.1, width: 0.2, height: 0.2 }),
+    false,
+  );
+});
+
 test('a World clone advances independently of its source', () => {
   const world = new World(createLevel());
   advanceMover(world.movers[0], slide, 60);
