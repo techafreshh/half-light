@@ -62,6 +62,19 @@ export interface ProjectileState {
 }
 
 /**
+ * The finale's pursuer. It deliberately lives outside `RewindableState`: no
+ * snapshot can restore it, so Night cannot un-chase the player.
+ */
+export interface ChaserState {
+  id: string;
+  x: number;
+  y: number;
+  direction: -1 | 1;
+  /** Fixed ticks advanced since spawn; never decremented by Night. */
+  ticks: number;
+}
+
+/**
  * The world slice that is recorded every Day tick and restored in Night.
  * Entity logic must keep all dynamic fields here so snapshots are complete.
  */
@@ -78,6 +91,8 @@ export interface RewindableState {
  */
 export interface PersistentState {
   player: PlayerState;
+  /** The finale chaser, or null on every level without one. */
+  chaser: ChaserState | null;
   collectedSparks: string[];
   openedDoors: string[];
   activatedCheckpoints: string[];
@@ -104,6 +119,7 @@ export const REWINDABLE_STATE_FIELDS = [
 
 export const PERSISTENT_STATE_FIELDS = [
   'player',
+  'chaser',
   'collectedSparks',
   'openedDoors',
   'activatedCheckpoints',
@@ -157,6 +173,7 @@ export function createInitialPersistentState(
 ): PersistentState {
   return {
     player: createInitialPlayerState(overrides.player),
+    chaser: null,
     collectedSparks: [],
     openedDoors: [],
     activatedCheckpoints: [],

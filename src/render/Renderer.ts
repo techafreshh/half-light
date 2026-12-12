@@ -11,6 +11,7 @@ import {
   SRGBColorSpace,
   WebGLRenderer,
 } from 'three';
+import { CHASER_HEIGHT, CHASER_WIDTH } from '../entities/Chaser';
 import type { LevelDef } from '../levels/types';
 import type { GameMode, SimState } from '../sim/types';
 import {
@@ -50,6 +51,7 @@ type ShapeKind =
   | 'mover'
   | 'crumble'
   | 'enemy'
+  | 'chaser'
   | 'projectile'
   | 'spark'
   | 'checkpoint';
@@ -136,6 +138,7 @@ export class Renderer {
   private readonly moverVisuals = new Map<string, ShapeHandle>();
   private readonly crumbleVisuals = new Map<string, ShapeHandle>();
   private readonly enemyVisuals = new Map<string, ShapeHandle>();
+  private readonly chaserVisuals = new Map<string, ShapeHandle>();
   private readonly projectileVisuals = new Map<string, ShapeHandle>();
   private readonly sparkVisuals = new Map<string, ShapeHandle>();
   private readonly checkpointVisuals = new Map<string, ShapeHandle>();
@@ -235,6 +238,7 @@ export class Renderer {
     this.clearPool(this.moverVisuals);
     this.clearPool(this.crumbleVisuals);
     this.clearPool(this.enemyVisuals);
+    this.clearPool(this.chaserVisuals);
     this.clearPool(this.projectileVisuals);
     this.clearPool(this.sparkVisuals);
     this.clearPool(this.checkpointVisuals);
@@ -496,6 +500,7 @@ export class Renderer {
     this.clearPool(this.moverVisuals);
     this.clearPool(this.crumbleVisuals);
     this.clearPool(this.enemyVisuals);
+    this.clearPool(this.chaserVisuals);
     this.clearPool(this.projectileVisuals);
     this.clearPool(this.sparkVisuals);
     this.trailGeometry.dispose();
@@ -518,6 +523,7 @@ export class Renderer {
     this.refreshPool(this.moverVisuals, 'mover');
     this.refreshPool(this.crumbleVisuals, 'crumble');
     this.refreshPool(this.enemyVisuals, 'enemy');
+    this.refreshPool(this.chaserVisuals, 'chaser');
     this.refreshPool(this.projectileVisuals, 'projectile');
     this.refreshPool(this.sparkVisuals, 'spark');
     this.refreshPool(this.checkpointVisuals, 'checkpoint');
@@ -600,17 +606,21 @@ export class Renderer {
     outlineWidth: number;
   } {
     const fill =
-      kind === 'spark' || kind === 'checkpoint'
-        ? TRAIL_FRESH_COLOR
-        : kind === 'enemy' || kind === 'mover'
-          ? this.palette.solidAlt
-          : kind === 'projectile'
-            ? this.palette.accent
-            : this.palette.solid;
+      kind === 'chaser'
+        ? '#05060D'
+        : kind === 'spark' || kind === 'checkpoint'
+          ? TRAIL_FRESH_COLOR
+          : kind === 'enemy' || kind === 'mover'
+            ? this.palette.solidAlt
+            : kind === 'projectile'
+              ? this.palette.accent
+              : this.palette.solid;
     return {
       fill,
       outline: this.palette.outline,
-      outlineWidth: this.outlineTiles * (kind === 'projectile' ? 0.7 : 1),
+      outlineWidth:
+        this.outlineTiles *
+        (kind === 'projectile' ? 0.7 : kind === 'chaser' ? 1.5 : 1),
     };
   }
 
@@ -623,6 +633,8 @@ export class Renderer {
     switch (kind) {
       case 'enemy':
         return createOutlinedDiamond(width, height, style);
+      case 'chaser':
+        return createOutlinedRect(width, height, style);
       case 'projectile':
         return createOutlinedCircle(width / 2, style, 16);
       case 'spark':
@@ -682,6 +694,7 @@ export class Renderer {
     this.updateMovers(state);
     this.updateCrumbles(state);
     this.updateEnemies(state);
+    this.updateChaser(state);
     this.updateProjectiles(state);
     this.updateSparks(state);
     this.updateCheckpoints(state);
@@ -758,6 +771,26 @@ export class Renderer {
       active.add(enemy.id);
     }
     this.hideInactive(this.enemyVisuals, active);
+  }
+
+  private updateChaser(state: SimState): void {
+    const active = new Set<string>();
+    const chaser = state.persistent?.chaser ?? null;
+    if (chaser) {
+      const handle = this.ensureVisual(
+        this.chaserVisuals,
+        chaser.id,
+        'chaser',
+        CHASER_WIDTH,
+        CHASER_HEIGHT,
+      );
+      handle.object.position.set(chaser.x, chaser.y, 0.35);
+      handle.object.visible = true;
+      active.add(chaser.id);
+    }
+    // Deliberately no trail: the chaser is the one body outside recorded
+    // history, so a mint-to-red ribbon behind it would contradict the finale.
+    this.hideInactive(this.chaserVisuals, active);
   }
 
   private updateProjectiles(state: SimState): void {
