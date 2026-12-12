@@ -106,6 +106,41 @@ test('artifact validation enforces root entry, health, local assets and size', (
   assert.ok(JAM_MAX_BYTES <= 10 * 1024 * 1024);
 });
 
+test('relative asset references (sub-path jam hosting) validate', () => {
+  const relativeFiles = fixtureFiles().map((file) =>
+    file.path === 'index.html'
+      ? {
+          ...file,
+          data:
+            '<!doctype html><html><head><title>Half-Light</title>' +
+            '<link rel="icon" href="./favicon.svg">' +
+            '<script type="module" src="./assets/index.js"></script></head>' +
+            '<body>Half-Light</body></html>',
+        }
+      : file,
+  );
+  const report = validateDistFiles(relativeFiles, {
+    maxBytes: JAM_MAX_BYTES,
+  });
+  assert.equal(report.files, 4);
+
+  assert.throws(
+    () =>
+      validateDistFiles(
+        relativeFiles.map((file) =>
+          file.path === 'index.html'
+            ? {
+                ...file,
+                data: '<title>Half-Light</title><script src="./missing.js"></script>',
+              }
+            : file,
+        ),
+        { maxBytes: JAM_MAX_BYTES },
+      ),
+    /references a missing asset/,
+  );
+});
+
 test('packageJam writes a sub-10MB zip that extracts with index at root', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'half-light-pack-'));
   try {

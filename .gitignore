@@ -1,7 +1,5 @@
 node_modules/
 dist/
-artifacts/
-*.zip
 .DS_Store
 *.local
 .env

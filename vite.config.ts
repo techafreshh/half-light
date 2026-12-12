@@ -33,6 +33,10 @@ function healthProbe() {
 
 export default defineConfig({
   plugins: [healthProbe()],
+  // Jam hosts serve the extracted zip from a sub-path, not the domain root,
+  // so asset URLs must be relative to index.html. The game has no client
+  // routing, so relative resolution against the entry page is always safe.
+  base: './',
   // The shipped artifact is a plain static folder served from any host.
   build: {
     outDir: 'dist',

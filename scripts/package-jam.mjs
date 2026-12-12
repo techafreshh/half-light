@@ -150,7 +150,11 @@ export function validateDistFiles(files, options = {}) {
       problems.push(`index.html loads an external asset: ${reference}`);
       continue;
     }
-    const path = reference.replace(/^\/+/, '').split(/[?#]/, 1)[0];
+    // References are relative to index.html (base './'): strip any query,
+    // fragment, leading slashes and './' segments before matching entries.
+    const path = reference
+      .split(/[?#]/, 1)[0]
+      .replace(/^(?:\.\/|\/)+/, '');
     if (path && !entries.has(path)) {
       problems.push(`index.html references a missing asset: ${reference}`);
     }

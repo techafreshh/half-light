@@ -54,7 +54,8 @@ npm run serve:jam                   # serve dist/ with /health
 The zip has `index.html` at its root, needs no server code, and must stay under
 10 MB (the current build is well under 1 MB). Extract it anywhere and serve the
 folder as static files; the game boots offline with zero requests after the
-initial HTML/JS/favicon load.
+initial HTML/JS/favicon load. Asset URLs are relative, so the folder also
+works served from a sub-path of the jam host.
 
 ## Verification notes
 
