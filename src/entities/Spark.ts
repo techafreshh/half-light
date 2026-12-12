@@ -132,6 +132,29 @@ export function sparkMask(state: SimState, levelId?: string): number {
   return bits & SPARK_MASK_MAX;
 }
 
+/**
+ * First uncollected bit in a spark mask, or null when all three are held.
+ * Repeated no-arg spark grants walk 0 -> 1 -> 2 through this, so a second
+ * call cannot retry an index that is already collected.
+ */
+export function nextSparkIndex(mask: number): number | null {
+  const bits = normalizeMask(mask);
+  for (let index = 0; index < SPARKS_PER_LEVEL; index += 1) {
+    if ((bits & (1 << index)) === 0) return index;
+  }
+  return null;
+}
+
+/**
+ * Collect the lowest uncollected spark for this state (and level), returning
+ * false when the mask is full. Reuses collectSpark, so the canonical
+ * `spark-<index>` id and the first-grant-only return value are unchanged.
+ */
+export function collectNextSpark(state: SimState, levelId?: string): boolean {
+  const index = nextSparkIndex(sparkMask(state, levelId));
+  return index === null ? false : collectSpark(state, index, levelId);
+}
+
 /** Canonical ids for a stored bitmask, without mutating any state. */
 export function sparkIdsFromMask(mask: number): string[] {
   const bits = normalizeMask(mask);

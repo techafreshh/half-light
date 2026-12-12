@@ -478,6 +478,10 @@ interface HalfLightDebugApi {
   getLevelIndex(): number;
   getHudState(): HudState;
   getHud(): Hud;
+  /**
+   * Grant one spark: an explicit index targets that spark; no argument (or a
+   * negative index) grants the lowest uncollected one.
+   */
   collectSpark(index?: number): boolean;
   activateCheckpoint(index?: number): boolean;
   die(): boolean;
@@ -1714,10 +1718,12 @@ function boot(): void {
       },
       collectSpark(index: number = -1): boolean {
         if (!activeSim) return false;
-        let target = index;
-        if (target < 0) target = activeSim.sparkMask === 7 ? -1 : 0;
-        if (target < 0) return false;
-        const collected = activeSim.collectSparkAt(target);
+        // No index (the -1 default) means "next uncollected", not "retry 0":
+        // repeated setup/probe calls must collect 0, 1, 2 and then report full.
+        const collected =
+          index < 0
+            ? activeSim.collectNextSpark()
+            : activeSim.collectSparkAt(index);
         if (collected) persistSparkProgress();
         hud.update(activeSim.state);
         return collected;

@@ -29,6 +29,7 @@ import {
   riderOnMover,
 } from '../entities/Mover.ts';
 import {
+  collectNextSpark as collectNextSparkInState,
   collectSpark,
   isSparkCollected,
   playerTouchesSpark,
@@ -590,8 +591,21 @@ export class Sim {
     return collectSpark(this.state, indexOrId, this.world.level.id);
   }
 
-  collectSpark(indexOrId: number | string): boolean {
+  /**
+   * Grant one spark: an index/id targets that spark; a no-arg call (or a
+   * negative index, the debug sentinel) grants the lowest uncollected one.
+   */
+  collectSpark(indexOrId?: number | string): boolean {
+    if (indexOrId === undefined) return this.collectNextSpark();
+    if (typeof indexOrId === 'number' && indexOrId < 0) {
+      return this.collectNextSpark();
+    }
     return this.collectSparkAt(indexOrId);
+  }
+
+  /** Grant the lowest uncollected spark; false once all three are held. */
+  collectNextSpark(): boolean {
+    return collectNextSparkInState(this.state, this.world.level.id);
   }
 
   /** Activate one checkpoint by index or id; true only on first touch. */
