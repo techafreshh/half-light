@@ -151,13 +151,21 @@ function resolveDefaultStorage(): StorageLike | null {
     const storage = globalThis.localStorage;
     if (!storage) return null;
     // Touching the API catches browsers that expose localStorage but deny it
-    // (privacy modes); those fall back to the in-memory store.
+    // (privacy modes); those fall back to the shared in-memory store.
     storage.getItem(SAVE_KEYS.progress);
     return storage;
   } catch {
     return null;
   }
 }
+
+/**
+ * localStorage denial is a property of the page, not of one store instance:
+ * two ad-hoc `new SaveStore()` calls in a denied browser must read each
+ * other's writes exactly as two stores over a real localStorage would. One
+ * bucket per module is the in-memory stand-in for that shared storage (#30).
+ */
+const sharedFallbackStorage: StorageLike = createMemoryStorage();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -334,21 +342,21 @@ function normalizeGhost(value: unknown, levelId: string): GhostData | null {
 
 export class SaveStore {
   private readonly explicitStorage: StorageLike | null;
-  private readonly fallbackStorage: StorageLike;
   /** Monotonic save stamp so eviction order survives enumerator order. */
   private ghostSavedAt = 0;
 
   constructor(storage?: StorageLike | null) {
     this.explicitStorage = storage ?? null;
-    this.fallbackStorage = createMemoryStorage();
   }
 
   /**
    * Resolved per access so a store created before localStorage is installed
    * (tests, late browser setup) still binds to it instead of stale memory.
+   * A denial lands on the module-wide bucket, so every instance in the page
+   * sees the same in-session save.
    */
   private get storage(): StorageLike {
-    return this.explicitStorage ?? resolveDefaultStorage() ?? this.fallbackStorage;
+    return this.explicitStorage ?? resolveDefaultStorage() ?? sharedFallbackStorage;
   }
 
   /** False when the browser denied localStorage and this store is in-memory. */

@@ -8,6 +8,7 @@ import SaveStore, {
   createMemoryStorage,
   createSaveStore,
   ghostKey,
+  loadProgress,
   loadSave,
   type SaveData,
   type SettingsPatch,
@@ -55,6 +56,55 @@ function createQuotaStorage(reverseKeys = false): StorageLike & { limit: number 
       inner.setItem(key, value);
     },
   };
+}
+
+function withDeniedLocalStorage(
+  run: () => void,
+  denial: 'access' | 'read' = 'access',
+): void {
+  const globalRecord = globalThis as Record<string, unknown>;
+  const hadLocalStorage = 'localStorage' in globalRecord;
+  const previous = globalRecord.localStorage;
+  const deny = (): never => {
+    throw new DOMException('localStorage denied', 'SecurityError');
+  };
+  const deniedStorage: StorageLike = {
+    get length(): number {
+      return deny();
+    },
+    getItem: deny,
+    setItem: deny,
+    removeItem: deny,
+    key: deny,
+  };
+  if (denial === 'read') {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: deniedStorage,
+    });
+  } else {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('localStorage denied', 'SecurityError');
+      },
+    });
+  }
+  try {
+    // Start and end on an empty shared bucket through the public API.
+    new SaveStore().clearAll();
+    run();
+  } finally {
+    new SaveStore().clearAll();
+    if (hadLocalStorage) {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: previous,
+        configurable: true,
+      });
+    } else {
+      delete globalRecord.localStorage;
+    }
+  }
 }
 
 test('clean storage loads unlockedTo 1 without throwing', () => {
@@ -565,4 +615,104 @@ test('a quota failure with no ghost left returns false without changing data', (
     completed: ['level-01-swap'],
   });
   assert.equal(store.loadGhost('level-01-swap'), null);
+});
+
+test('in-memory fallback is shared across instances when localStorage is denied', () => {
+  function assertSharedSession(): void {
+    const first = new SaveStore();
+    assert.equal(first.isPersistent, false);
+    assert.equal(
+      first.saveProgress({ unlockedTo: 5, completed: ['level-01-swap'] }),
+      true,
+    );
+    const expected = { unlockedTo: 5, completed: ['level-01-swap'] };
+    assert.deepEqual(new SaveStore().loadProgress(), expected);
+    assert.deepEqual(createSaveStore().loadProgress(), expected);
+    assert.deepEqual(SaveStore.loadProgress(), expected);
+    assert.deepEqual(loadProgress(), expected);
+  }
+
+  withDeniedLocalStorage(assertSharedSession);
+  withDeniedLocalStorage(assertSharedSession, 'read');
+});
+
+test('sparks, best, settings and PB ghosts share the fallback bucket', () => {
+  withDeniedLocalStorage(() => {
+    const first = new SaveStore();
+    assert.equal(first.saveSparks({ 'level-01-swap': 0b101 }), true);
+    assert.equal(
+      first.saveBest({
+        'level-01-swap': { timeMs: 42180, deaths: 2, assist: false },
+      }),
+      true,
+    );
+    assert.equal(first.saveSettings({ assist: true, volume: 0.5 }), true);
+    assert.equal(
+      first.saveGhost('level-01-swap', { timeMs: 42180, frames: [1.25, 2.5] }),
+      true,
+    );
+
+    const second = new SaveStore();
+    assert.deepEqual(second.loadSparks(), { 'level-01-swap': 0b101 });
+    assert.deepEqual(second.loadBest(), {
+      'level-01-swap': { timeMs: 42180, deaths: 2, assist: false },
+    });
+    assert.deepEqual(second.loadSettings(), {
+      assist: true,
+      ghost: true,
+      postFx: true,
+      muted: false,
+      volume: 0.5,
+    });
+    assert.deepEqual(second.loadGhost('level-01-swap'), {
+      levelId: 'level-01-swap',
+      timeMs: 42180,
+      assist: false,
+      frames: [1.25, 2.5],
+    });
+
+    // The read-before-write PB rule spans instances on the shared bucket.
+    assert.equal(
+      second.saveGhost('level-01-swap', { timeMs: 50000, frames: [9, 9] }),
+      false,
+    );
+    assert.deepEqual(first.loadGhost('level-01-swap')?.frames, [1.25, 2.5]);
+    assert.equal(
+      second.saveGhost('level-01-swap', { timeMs: 40000, frames: [3, 3] }),
+      true,
+    );
+    assert.deepEqual(first.loadGhost('level-01-swap'), {
+      levelId: 'level-01-swap',
+      timeMs: 40000,
+      assist: false,
+      frames: [3, 3],
+    });
+  });
+});
+
+test('an explicit storage stays isolated from the shared fallback', () => {
+  withDeniedLocalStorage(() => {
+    const fallbackStore = new SaveStore();
+    assert.equal(
+      fallbackStore.saveProgress({ unlockedTo: 5, completed: [] }),
+      true,
+    );
+
+    const explicit = createMemoryStorage();
+    const isolated = new SaveStore(explicit);
+    assert.deepEqual(isolated.loadProgress(), { unlockedTo: 1, completed: [] });
+    assert.equal(
+      isolated.saveProgress({ unlockedTo: 2, completed: [] }),
+      true,
+    );
+
+    assert.deepEqual(fallbackStore.loadProgress(), {
+      unlockedTo: 5,
+      completed: [],
+    });
+    assert.deepEqual(new SaveStore(explicit).loadProgress(), {
+      unlockedTo: 2,
+      completed: [],
+    });
+  });
 });
