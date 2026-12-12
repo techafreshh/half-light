@@ -173,6 +173,19 @@ test('stored ghost is replaced only by a strictly faster PB', () => {
   assert.equal(other.loadGhost('level-01-swap')?.timeMs, 42000);
 });
 
+test('loading a ghost starts its replay at tick zero', () => {
+  const player = new GhostPlayer(recordRun(300).finish(5000));
+  player.update(120);
+  assert.equal(player.index, 120);
+  player.load(recordRun(10).finish(1000));
+  assert.equal(player.index, 0);
+  assert.equal(player.frame?.tick, 0);
+  player.update(9);
+  player.load(null);
+  assert.equal(player.index, 0);
+  assert.equal(player.hasGhost, false);
+});
+
 test('ghost replay wisp is translucent and hides when toggled off', () => {
   const ghost = recordRun(10).finish(1000);
   const player = new GhostPlayer(ghost);

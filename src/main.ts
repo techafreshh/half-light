@@ -311,6 +311,7 @@ function drawFallback(
   mode: GameMode,
   state: SimState,
   spawnX: number = PREVIEW_LEVEL.spawn.x,
+  ghost?: { x: number; y: number; spawnY: number } | null,
 ): void {
   const width = Math.max(1, canvas.clientWidth || window.innerWidth);
   const height = Math.max(1, canvas.clientHeight || window.innerHeight);
@@ -340,6 +341,22 @@ function drawFallback(
   context.fill();
   context.strokeStyle = palette.accent;
   context.stroke();
+
+  // The 2D fallback still replays the PB ghost as a translucent wisp so the
+  // replay is visible (and probeable) without WebGL.
+  if (ghost) {
+    const ghostX = width / 2 + (ghost.x - spawnX) * tile;
+    const ghostY = height * 0.55 - (ghost.y - ghost.spawnY) * tile;
+    context.globalAlpha = 0.35;
+    context.beginPath();
+    context.arc(ghostX, ghostY, tile * 0.32, 0, Math.PI * 2);
+    context.fillStyle = palette.wispCore;
+    context.fill();
+    context.globalAlpha = 0.55;
+    context.strokeStyle = palette.accent;
+    context.stroke();
+    context.globalAlpha = 1;
+  }
 
   context.fillStyle = palette.text;
   context.font = '600 18px system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -388,6 +405,7 @@ interface HalfLightDebugApi {
   setGhost(enabled: boolean): boolean;
   toggleGhost(): boolean;
   getGhost(): GhostData | null;
+  getGhostFrames(): readonly number[];
   getGhostFrame(): GhostFrame | null;
   getGhostIndex(): number;
   getGhostRecorder(): GhostRecorder | null;
@@ -614,6 +632,13 @@ function boot(): void {
         state.mode,
         state,
         (activeDef ?? PREVIEW_LEVEL).spawn.x,
+        ghostPlayer.visible
+          ? {
+              x: ghostPlayer.x,
+              y: ghostPlayer.y,
+              spawnY: (activeDef ?? PREVIEW_LEVEL).spawn.y,
+            }
+          : null,
       );
   };
 
@@ -1137,6 +1162,10 @@ function boot(): void {
           visible: ghostPlayer.visible,
           index: ghostPlayer.index,
           frameIndex: ghostPlayer.frameIndex,
+          length: ghostPlayer.length,
+          frameCount: ghostPlayer.length,
+          frames: ghostPlayer.frames,
+          modes: ghostPlayer.modes,
           frame: ghostPlayer.frame,
           timeMs: ghostPlayer.timeMs,
         },
@@ -1168,6 +1197,8 @@ function boot(): void {
     app?.setAttribute('data-ghost-index', String(ghostPlayer.index));
     app?.setAttribute('data-ghost-visible', String(ghostPlayer.visible));
     app?.setAttribute('data-ghost-active', String(ghostPlayer.visible));
+    app?.setAttribute('data-ghost-length', String(ghostPlayer.length));
+    app?.setAttribute('data-ghost-frames', String(ghostPlayer.frames.length));
     app?.setAttribute('data-audio-mode', audioState.mode);
     app?.setAttribute('data-audio-muted', String(audioState.muted));
     app?.setAttribute('data-audio-volume', String(audioState.volume));
@@ -1354,6 +1385,9 @@ function boot(): void {
       toggleGhost: toggleGhostEnabled,
       getGhost(): GhostData | null {
         return activeGhost ?? ghostPlayer.ghost;
+      },
+      getGhostFrames(): readonly number[] {
+        return ghostPlayer.frames;
       },
       getGhostFrame(): GhostFrame | null {
         return ghostPlayer.frame;
@@ -1813,6 +1847,13 @@ function boot(): void {
           state.mode,
           state,
           (activeDef ?? PREVIEW_LEVEL).spawn.x,
+          ghostPlayer.visible
+            ? {
+                x: ghostPlayer.x,
+                y: ghostPlayer.y,
+                spawnY: (activeDef ?? PREVIEW_LEVEL).spawn.y,
+              }
+            : null,
         );
       }
     },

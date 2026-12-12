@@ -338,7 +338,9 @@ export class GhostPlayer {
         ...(modes.length > 0 ? { modes } : {}),
       };
     }
-    this.tickValue = Math.min(this.tickValue, Math.max(0, this.length - 1));
+    // A freshly loaded ghost starts at tick 0 regardless of the previous
+    // level's replay position; the shell seeks it to the live sim tick.
+    this.tickValue = 0;
     this.syncVisual();
     return this;
   }

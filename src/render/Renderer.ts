@@ -123,6 +123,8 @@ export interface RendererDebugInfo {
     index: number;
     frameIndex: number;
     frames: number;
+    frameCount: number;
+    coordinates: number;
     x: number;
     y: number;
     mode: GameMode;
@@ -422,9 +424,10 @@ export class Renderer {
 
   /** Load the level's PB ghost; null clears the translucent replay wisp. */
   setGhost(ghost: GhostData | null, enabled = this.ghostPlayer.isEnabled): void {
+    const tick = this.ghostPlayer.tick;
     this.ghostPlayer.load(ghost);
     this.ghostPlayer.setEnabled(enabled);
-    this.ghostPlayer.update(this.ghostPlayer.tick);
+    this.ghostPlayer.update(tick);
   }
 
   setGhostEnabled(enabled: boolean): boolean {
@@ -547,6 +550,8 @@ export class Renderer {
         index: this.ghostPlayer.index,
         frameIndex: this.ghostPlayer.frameIndex,
         frames: this.ghostPlayer.length,
+        frameCount: this.ghostPlayer.length,
+        coordinates: this.ghostPlayer.frames.length,
         x: this.ghostPlayer.x,
         y: this.ghostPlayer.y,
         mode: this.ghostPlayer.mode,
