@@ -849,7 +849,7 @@ export class Sim {
     this.checkpointMode = this.state.mode;
   }
 
-  /** Hazard contact in either layer: authored rects, enemies, live bullets. */
+  /** Hazard contact in either layer: authored rects, enemies in their authored layer, live bullets. */
   private touchesHazard(): boolean {
     const player = this.state.persistent.player;
     if (player.y < fallOutY(this.world.level)) return true;
@@ -857,7 +857,12 @@ export class Sim {
     for (const hazard of levelHazards(this.world.level)) {
       if (overlaps(box, hazard)) return true;
     }
-    const enemyBox = findEnemyHit(this.state.world.enemies, player);
+    const enemyBox = findEnemyHit(
+      this.state.world.enemies,
+      player,
+      this.world.level,
+      this.state.mode,
+    );
     if (enemyBox) return true;
     const bulletBox = { x: 0, y: 0, width: 0.28, height: 0.28 };
     for (const projectile of this.state.world.projectiles) {

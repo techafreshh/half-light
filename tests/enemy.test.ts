@@ -14,6 +14,7 @@ import {
   enemyRect,
   findEnemyHit,
   isEnemyInMode,
+  isEnemyStateInMode,
   killPlayerByEnemy,
   sampleEnemyPosition,
   stepEnemy,
@@ -25,9 +26,10 @@ import {
   level04Stalker,
   level4Stalker,
 } from '../src/levels/index.ts';
-import type { EnemyDef } from '../src/levels/types.ts';
+import type { EnemyDef, LevelDef } from '../src/levels/types.ts';
 import { isLevelDef } from '../src/levels/types.ts';
 import type { InputFrame } from '../src/input/InputFrame.ts';
+import { isEntityVisibleInMode } from '../src/render/normalize.ts';
 import { Sim } from '../src/sim/Sim.ts';
 import {
   createEmptyRewindableState,
@@ -46,6 +48,41 @@ const bentStalker: EnemyDef = {
   ],
   speedTilesPerSecond: 1.6,
 };
+
+function enemyTestLevel(overrides: Partial<LevelDef> = {}): LevelDef {
+  return {
+    id: 'enemy-mode-test',
+    name: 'Enemy mode test',
+    spawn: { x: 0, y: 0.5 },
+    goal: { x: 60, y: 0.5 },
+    solids: [{ x: -20, y: -1, width: 120, height: 1, mode: 'both' }],
+    movers: [],
+    crumbles: [],
+    enemies: [],
+    emitters: [],
+    sparks: [],
+    checkpoints: [],
+    ...overrides,
+  };
+}
+
+function guard(mode?: EnemyDef['mode']): EnemyDef {
+  return {
+    id: 'guard',
+    path: [
+      { x: 2, y: 0.5 },
+      { x: 6, y: 0.5 },
+    ],
+    speedTilesPerSecond: 1,
+    ...(mode ? { mode } : {}),
+  };
+}
+
+/** Put the player's centre on the enemy, grounded on the fixture floor. */
+function placePlayerOn(sim: Sim): void {
+  const enemy = sim.state.world.enemies[0];
+  sim.setPlayer({ x: enemy.x, y: enemy.y, vx: 0, vy: 0, grounded: true });
+}
 
 function positionOf(enemy: { x: number; y: number }): { x: number; y: number } {
   return { x: enemy.x, y: enemy.y };
@@ -204,6 +241,115 @@ test('enemy AABB matches the lethal box and direct kill helper', () => {
   assert.equal(state.status, 'dead');
   assert.equal(state.persistent.deaths, 1);
   assert.equal(killPlayerByEnemy(state), null, 'death is a transition');
+});
+
+test('a night-only enemy is not lethal in Day', () => {
+  const level = enemyTestLevel({ enemies: [guard('night')] });
+  const sim = new Sim(level);
+  placePlayerOn(sim);
+  const events = sim.tick({});
+  assert.equal(events.includes('Died'), false);
+  assert.equal(sim.state.status, 'playing');
+  assert.equal(sim.state.persistent.deaths, 0);
+  // The pass is not a drift artefact: the body still overlaps the player.
+  assert.equal(
+    enemyOverlapsPlayer(
+      sim.state.world.enemies[0],
+      sim.state.persistent.player,
+    ),
+    true,
+  );
+
+  const night = new Sim(level);
+  night.setMode('night');
+  placePlayerOn(night);
+  assert.ok(night.tick({}).includes('Died'));
+  assert.equal(night.state.persistent.deaths, 1);
+});
+
+test('a day-only enemy is not lethal in Night', () => {
+  const level = enemyTestLevel({ enemies: [guard('day')] });
+  const sim = new Sim(level);
+  sim.setMode('night');
+  placePlayerOn(sim);
+  const events = sim.tick({});
+  assert.equal(events.includes('Died'), false);
+  assert.equal(sim.state.status, 'playing');
+  assert.equal(sim.state.persistent.deaths, 0);
+  assert.equal(
+    enemyOverlapsPlayer(
+      sim.state.world.enemies[0],
+      sim.state.persistent.player,
+    ),
+    true,
+  );
+
+  const day = new Sim(level);
+  placePlayerOn(day);
+  assert.ok(day.tick({}).includes('Died'));
+  assert.equal(day.state.persistent.deaths, 1);
+});
+
+test('an enemy with no authored mode stays lethal in both layers', () => {
+  const level = enemyTestLevel({ enemies: [guard()] });
+  for (const mode of ['day', 'night'] as const) {
+    const sim = new Sim(level);
+    sim.setMode(mode);
+    placePlayerOn(sim);
+    assert.ok(sim.tick({}).includes('Died'), `${mode} contact kills`);
+    assert.equal(sim.state.status, 'dead');
+    assert.equal(sim.state.persistent.deaths, 1);
+  }
+});
+
+test('the kill-time layer rule matches the renderer and defaults to both', () => {
+  const dayDef = guard('day');
+  const nightDef = guard('night');
+  const bothDef = guard('both');
+  const plainDef = guard();
+  const enemy = createEnemyState(dayDef);
+  const player = playerOn(enemy);
+
+  assert.equal(isEnemyStateInMode(enemy, [dayDef], 'day'), true);
+  assert.equal(isEnemyStateInMode(enemy, [dayDef], 'night'), false);
+  assert.equal(isEnemyStateInMode(enemy, [nightDef], 'night'), true);
+  assert.equal(isEnemyStateInMode(enemy, [nightDef], 'day'), false);
+  assert.equal(isEnemyStateInMode(enemy, [bothDef], 'night'), true);
+  assert.equal(isEnemyStateInMode(enemy, [plainDef], 'day'), true);
+  for (const mode of ['day', 'night'] as const) {
+    for (const def of [dayDef, nightDef, bothDef, plainDef]) {
+      assert.equal(
+        isEnemyStateInMode(enemy, [def], mode),
+        isEntityVisibleInMode(def.mode, mode),
+      );
+    }
+    // An orphan state has no authored layer, so it stays lethal like the
+    // renderer's missing-def default.
+    assert.equal(isEnemyStateInMode({ id: 'orphan' }, [], mode), true);
+    assert.equal(
+      isEnemyStateInMode({ id: 'orphan' }, [], mode),
+      isEntityVisibleInMode(undefined, mode),
+    );
+  }
+
+  const enemies = [enemy];
+  assert.equal(findEnemyHit(enemies, player, [dayDef], 'night'), null);
+  assert.equal(findEnemyHit(enemies, player, [dayDef], 'day'), enemy);
+  assert.equal(
+    findEnemyHit(enemies, player),
+    enemy,
+    'legacy path stays unfiltered',
+  );
+
+  const state = createInitialSimState();
+  state.world.enemies = [enemy];
+  state.persistent.player = player;
+  const level = enemyTestLevel({ enemies: [nightDef] });
+  assert.equal(killPlayerByEnemy(state, level), null);
+  assert.equal(state.status, 'playing');
+  assert.equal(state.persistent.deaths, 0);
+  assert.equal(killPlayerByEnemy(state), enemy);
+  assert.equal(state.status, 'dead');
 });
 
 test('enemy mode, speed and path fallbacks keep the stalker usable', () => {
