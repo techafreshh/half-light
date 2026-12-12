@@ -411,7 +411,11 @@ export class Sim {
     return before;
   }
 
-  /** A rider moves with its mover, in either direction of travel. */
+  /**
+   * A rider moves with every mover it stands on, in either direction of
+   * travel. Two platforms can share the rider's footprint, so each standing
+   * mover contributes its own delta instead of the first one ending the carry.
+   */
   private applyMoverCarry(
     before: ReturnType<Sim['captureMoverCarry']>,
   ): void {
@@ -420,7 +424,6 @@ export class Sim {
       const prior = before.get(mover.id);
       if (!prior?.standing) continue;
       carryPlayerWithMover(player, prior, mover);
-      return;
     }
   }
 
