@@ -9,7 +9,10 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:scripted": "node --experimental-strip-types --test tests/scripted.test.ts tests/roundtrip.test.ts",
+    "check:determinism": "node scripts/check-determinism.mjs",
+    "ci": "npm run typecheck && npm run check:determinism && npm test && npm run build"
   },
   "dependencies": {
     "three": "0.187.0"
