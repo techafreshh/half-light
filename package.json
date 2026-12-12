@@ -8,11 +8,16 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "start": "npm run build && node scripts/serve-dist.mjs",
+    "serve:jam": "node scripts/serve-dist.mjs",
+    "package": "node scripts/package-jam.mjs",
+    "package:jam": "node scripts/package-jam.mjs",
+    "verify:jam": "node --experimental-strip-types scripts/verify-jam.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "test:scripted": "node --experimental-strip-types --test tests/scripted.test.ts tests/roundtrip.test.ts",
     "check:determinism": "node scripts/check-determinism.mjs",
-    "ci": "npm run typecheck && npm run check:determinism && npm test && npm run build"
+    "ci": "npm run typecheck && npm run check:determinism && npm test && npm run build && npm run verify:jam -- --no-build"
   },
   "dependencies": {
     "three": "0.187.0"
