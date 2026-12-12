@@ -203,8 +203,9 @@ export class World {
   private dynamicSolidsValue: SolidDef[] = [];
 
   constructor(level?: LevelInput) {
-    if (level instanceof World) {
-      this.level = normalizeLevel(level.level);
+    const source = level instanceof World ? level : null;
+    if (source) {
+      this.level = normalizeLevel(source.level);
     } else if (Array.isArray(level)) {
       this.level = normalizeLevel({ solids: [...level] });
     } else if (level) {
@@ -212,7 +213,12 @@ export class World {
     } else {
       this.level = createFlatLevel();
     }
-    this.movers = createMoverStates(this.level.movers);
+    // A World clone keeps the source's live mover cycle so collision matches
+    // the current frame instead of snapping back to the authored defs. Copy
+    // each state so the two worlds advance independently.
+    this.movers = source
+      ? source.movers.map((mover) => ({ ...mover }))
+      : createMoverStates(this.level.movers);
     // Crumbles start intact, so a bare World already collides with them;
     // Sim refreshes these rects from snapshot state on every tick.
     this.dynamicSolidsValue = this.intactCrumbleSolids();

@@ -139,6 +139,34 @@ test('World collision follows the mover position, not its authored rect', () => 
   assert.equal(world.collides(atFarEnd), true);
 });
 
+test('a World clone copies the live mover cycle and its collision', () => {
+  const world = new World(createLevel());
+  advanceMover(world.movers[0], slide, 120);
+  const authored = { x: 0.1, y: 1.1, width: 0.2, height: 0.2 };
+  const live = { x: 6.1, y: 1.1, width: 0.2, height: 0.2 };
+
+  const clone = new World(world);
+
+  assert.deepEqual(clone.movers, world.movers);
+  assert.notEqual(clone.movers, world.movers);
+  assert.notEqual(clone.movers[0], world.movers[0]);
+  assert.equal(clone.collides(live), true);
+  assert.equal(clone.collides(authored), false);
+});
+
+test('a World clone advances independently of its source', () => {
+  const world = new World(createLevel());
+  advanceMover(world.movers[0], slide, 60);
+  const clone = new World(world);
+
+  advanceMover(clone.movers[0], slide, 60);
+
+  assert.equal(world.movers[0].x, 3);
+  assert.equal(world.movers[0].phaseTicks, 60);
+  assert.equal(clone.movers[0].x, 6);
+  assert.equal(clone.movers[0].phaseTicks, 120);
+});
+
 test('a standing player is carried by the mover in Day and back in Night', () => {
   const sim = new Sim(createLevel());
   for (let tick = 0; tick < 60; tick += 1) sim.tick({});
