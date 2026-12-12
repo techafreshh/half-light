@@ -80,6 +80,9 @@ export const TRAIL_RED = TRAIL_OLD_COLOR;
 export const TRAIL_HOT_SECONDS = 5;
 /** Rewind depth used by the sim; trails stop drawing samples beyond this. */
 export const TRAIL_MAX_AGE_SECONDS = 6;
+/** The same limits on the fixed 60 Hz tick clock the sim and ring use. */
+export const TRAIL_HOT_TICKS = TRAIL_HOT_SECONDS * 60;
+export const TRAIL_MAX_AGE_TICKS = TRAIL_MAX_AGE_SECONDS * 60;
 export const TRAIL_SAMPLE_TICKS = 6;
 
 /**
@@ -95,6 +98,26 @@ export function trailSampleBucket(tick: number): number {
 }
 
 /**
+ * Ticks between the live history reference and a recorded sample. Night ages
+ * samples against the frozen write head, so this is the one conversion the
+ * renderer needs before the colour ramp; clocks that moved backward (a resumed
+ * branch) read as fresh rather than negative.
+ */
+export function trailAgeTicks(referenceTick: number, sampleTick: number): number {
+  if (!Number.isFinite(referenceTick) || !Number.isFinite(sampleTick)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(referenceTick) - Math.floor(sampleTick));
+}
+
+export function trailAgeSeconds(
+  referenceTick: number,
+  sampleTick: number,
+): number {
+  return trailAgeTicks(referenceTick, sampleTick) / 60;
+}
+
+/**
  * Night keeps recording while its read cursor retreats. Once the cursor
  * reaches the buffer floor it holds there, so a stamp must never fall below
  * the oldest retained history tick: trails stay visible and arrive at the
@@ -103,7 +126,7 @@ export function trailSampleBucket(tick: number): number {
 export function nightTrailStamp(
   anchorTick: number,
   elapsedTicks: number,
-  maxAgeTicks: number = TRAIL_MAX_AGE_SECONDS * 60,
+  maxAgeTicks: number = TRAIL_MAX_AGE_TICKS,
 ): number {
   const span = Math.max(1, Math.floor(maxAgeTicks));
   const age = Math.min(Math.max(0, elapsedTicks), span - 1);
@@ -180,7 +203,9 @@ export const ageToTrailColor = trailColor;
 export const trailColorForAge = trailColor;
 
 export function trailColorForAgeTicks(ageTicks: number): string {
-  return trailColor(ageTicks / 60);
+  return trailColor(
+    (Number.isFinite(ageTicks) ? Math.max(0, ageTicks) : 0) / 60,
+  );
 }
 
 /**

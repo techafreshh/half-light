@@ -16,8 +16,9 @@ import type { GameMode, SimState } from '../sim/types';
 import {
   PALETTES,
   TRAIL_FRESH_COLOR,
-  TRAIL_MAX_AGE_SECONDS,
+  TRAIL_MAX_AGE_TICKS,
   nightTrailStamp,
+  trailAgeSeconds,
   trailColor,
   trailColorBanded,
   trailSampleBucket,
@@ -905,7 +906,7 @@ export class Renderer {
     if (bucket === this.lastTrailBucket) return;
     this.lastTrailBucket = bucket;
 
-    const cutoff = reference - TRAIL_MAX_AGE_SECONDS * 60;
+    const cutoff = reference - TRAIL_MAX_AGE_TICKS;
     for (const mover of state.world.movers) {
       const def = this.level?.movers.find((candidate) => candidate.id === mover.id);
       if (!isEntityVisibleInMode(def?.mode, state.mode)) continue;
@@ -953,7 +954,7 @@ export class Renderer {
     // stamps keep ageing from the anchor as the cursor retreats.
     const referenceTick =
       state.mode === 'night' ? this.nightAnchorTick : state.tick;
-    const cutoff = referenceTick - TRAIL_MAX_AGE_SECONDS * 60;
+    const cutoff = referenceTick - TRAIL_MAX_AGE_TICKS;
     let vertex = 0;
     for (const series of this.trailSeries.values()) {
       for (let index = 1; index < series.length; index += 1) {
@@ -971,8 +972,8 @@ export class Renderer {
           TRAIL_HALF_WIDTH_TILES,
         );
         if (!quad) continue;
-        const agePrevious = Math.max(0, referenceTick - previous.tick) / 60;
-        const ageCurrent = Math.max(0, referenceTick - current.tick) / 60;
+        const agePrevious = trailAgeSeconds(referenceTick, previous.tick);
+        const ageCurrent = trailAgeSeconds(referenceTick, current.tick);
         const colorPrevious = this.trailRampColor(agePrevious);
         const colorCurrent = this.trailRampColor(ageCurrent);
         // Quad vertex order a+, a-, b-, a+, b-, b+ (see trailSegmentQuad).
