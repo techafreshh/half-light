@@ -11,6 +11,7 @@ import {
   SPARKS_PER_LEVEL,
   collectSpark,
   isSparkCollected,
+  nextSparkIndex,
   sparkId,
   sparkMask,
 } from '../src/entities/Spark.ts';
@@ -95,6 +96,48 @@ test('sparks are collectible in Night and the mask is a 3-bit record', () => {
   assert.equal(sparkMask(sim.state, level.id), 0b111);
   assert.equal(sim.collectSparkAt(0), false, 'already-collected is a no-op');
   assert.equal(new Set(sim.state.persistent.collectedSparks).size, 3);
+});
+
+test('nextSparkIndex picks the lowest uncollected spark bit', () => {
+  assert.equal(nextSparkIndex(0b000), 0);
+  assert.equal(nextSparkIndex(0b001), 1);
+  assert.equal(nextSparkIndex(0b010), 0);
+  assert.equal(nextSparkIndex(0b011), 2);
+  assert.equal(nextSparkIndex(0b101), 1);
+  assert.equal(nextSparkIndex(0b111), null);
+});
+
+test('no-arg spark collection walks 0, 1, 2 and then reports full', () => {
+  const sim = new Sim(persistenceLevel());
+  assert.equal(sim.sparkMask, 0);
+  assert.equal(sim.collectNextSpark(), true);
+  assert.equal(sim.sparkMask, 0b001);
+  assert.equal(sim.collectSpark(), true);
+  assert.equal(sim.sparkMask, 0b011);
+  assert.equal(sim.collectSpark(), true);
+  assert.equal(sim.sparkMask, 0b111);
+  assert.equal(
+    sim.collectNextSpark(),
+    false,
+    'all three held: nothing left to claim',
+  );
+  assert.equal(sim.collectSpark(), false);
+  assert.equal(sim.sparkMask, 0b111);
+  assert.deepEqual(sim.state.persistent.collectedSparks, [
+    sparkId(0),
+    sparkId(1),
+    sparkId(2),
+  ]);
+});
+
+test('no-arg spark collection fills the lowest gap left by explicit grants', () => {
+  const sim = new Sim(persistenceLevel());
+  assert.equal(sim.collectSparkAt(2), true);
+  assert.equal(sim.collectSpark(), true);
+  assert.equal(sim.sparkMask, 0b101);
+  assert.equal(sim.collectSpark(), true);
+  assert.equal(sim.sparkMask, 0b111);
+  assert.equal(sim.collectSparkAt(0), false, 'explicit re-collect stays a no-op');
 });
 
 test('death respawns at the last touched checkpoint within 500 ms', () => {
