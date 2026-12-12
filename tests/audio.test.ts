@@ -323,6 +323,20 @@ test('mute and volume persist and no source starts before a gesture', () => {
   assert.equal(third.loopStarted, true);
 });
 
+test('an explicit-undefined settings override keeps the stored audio settings', () => {
+  const storage = createMemoryStorage();
+  new SaveStore(storage).saveSettings({ muted: true, volume: 0.5 });
+
+  const engine = new AudioEngine({
+    context: new FakeContext(),
+    storage: new SaveStore(storage),
+    settings: { volume: undefined },
+  });
+  assert.equal(engine.volume, 0.5);
+  assert.equal(engine.muted, true);
+  assert.equal(typeof engine.muted, 'boolean');
+});
+
 test('unlock alone starts the loop and the debug surface exposes reversed samples', () => {
   const { engine } = createEngine();
   engine.unlock();

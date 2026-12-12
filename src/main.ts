@@ -50,6 +50,7 @@ import {
   type GhostData,
   type ProgressState,
   type SaveData,
+  type SettingsPatch,
   type SettingsState,
 } from './storage/SaveStore';
 import {
@@ -388,6 +389,8 @@ interface HalfLightDebugApi {
   renderGrid(): void;
   getProgress(): ProgressState;
   getSettings(): SettingsState;
+  /** Persist a settings patch exactly as the UI does; read back via getSettings(). */
+  saveSettings(patch: SettingsPatch): boolean;
   getSave(): SaveData;
   getBest(): BestState;
   getGridTiles(): readonly LevelGridTile[];
@@ -1394,6 +1397,11 @@ function boot(): void {
       },
       getSettings(): SettingsState {
         return saveStore.loadSettings();
+      },
+      saveSettings(patch: SettingsPatch): boolean {
+        // Probes get the same save path the pause/audio UI uses. The live game
+        // keeps its own runtime state, so read the result back via getSettings().
+        return saveStore.saveSettings(patch);
       },
       getSave(): SaveData {
         return saveStore.load();
