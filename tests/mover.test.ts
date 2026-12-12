@@ -187,6 +187,44 @@ test('a standing player is carried by the mover in Day and back in Night', () =>
   assert.equal(sim.player.grounded, true);
 });
 
+test('a rider standing on two movers is carried by both platform deltas', () => {
+  const slowerSlide: MoverDef = {
+    ...slide,
+    id: 'slide-slow',
+    rect: { x: 0.5, y: 1, width: 2, height: 0.4 },
+    waypoints: [
+      { x: 0.5, y: 1 },
+      { x: 3.5, y: 1 },
+    ],
+  };
+  const sim = new Sim(
+    createLevel({
+      movers: [slide, slowerSlide],
+      spawn: { x: 1.25, y: 1.9 },
+    }),
+  );
+  assert.equal(sim.player.grounded, true);
+
+  // One tick moves the first platform +0.05 and the slower second +0.025;
+  // the rider straddles both tops, so both deltas must reach the player.
+  sim.tick({});
+  assert.ok(
+    Math.abs(sim.state.world.movers[0].x - 0.05) <= 1e-9,
+    `first mover x=${sim.state.world.movers[0].x}`,
+  );
+  assert.ok(
+    Math.abs(sim.state.world.movers[1].x - 0.525) <= 1e-9,
+    `second mover x=${sim.state.world.movers[1].x}`,
+  );
+  assert.ok(Math.abs(sim.player.x - 1.325) <= 1e-9, `x=${sim.player.x}`);
+  assert.equal(sim.player.grounded, true);
+
+  sim.setMode('night');
+  sim.tick({});
+  assert.ok(Math.abs(sim.player.x - 1.25) <= 1e-9, `x=${sim.player.x}`);
+  assert.equal(sim.player.grounded, true);
+});
+
 test('a mid-air swap with vx 5 keeps vx 5 after the mode change', () => {
   const sim = new Sim(createLevel());
   sim.setPlayer({ x: 0, y: 5, vx: 5, vy: 0, grounded: false });
