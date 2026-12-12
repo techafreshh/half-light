@@ -76,6 +76,8 @@ export const level08Chain: LevelDef = {
     { x: -4.5, y: 0.5 },
     { x: 4.5, y: 0.5 },
   ],
+  // Assist checkpoint on the middle platform, between the second and third swaps.
+  assistCheckpoint: { x: 17, y: 0.5 },
   hints: [
     {
       at: { x: 0.5, y: 2.2 },

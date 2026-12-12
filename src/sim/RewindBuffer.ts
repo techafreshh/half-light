@@ -94,9 +94,9 @@ export function cloneRewindableState(state: RewindableState): RewindableState {
  * this buffer cannot rewind them even by accident.
  */
 export class RewindBuffer {
-  readonly capacity: number;
+  private capacityValue: number;
 
-  private readonly frames: Array<RewindFrame | undefined>;
+  private frames: Array<RewindFrame | undefined>;
   private headTickValue = 0;
   private oldestTickValue = 0;
   private cursorTickValue: number | null = null;
@@ -107,8 +107,12 @@ export class RewindBuffer {
     if (!Number.isInteger(capacity) || capacity <= 0) {
       throw new RangeError('RewindBuffer capacity must be a positive integer');
     }
-    this.capacity = capacity;
+    this.capacityValue = capacity;
     this.frames = new Array<RewindFrame | undefined>(capacity);
+  }
+
+  get capacity(): number {
+    return this.capacityValue;
   }
 
   /** Assist-depth ring (600 ticks) without repeating the capacity literal. */
@@ -163,7 +167,58 @@ export class RewindBuffer {
 
   /** Constructor-vocabulary alias; `capacity` stays the canonical field. */
   get capacityTicks(): number {
-    return this.capacity;
+    return this.capacityValue;
+  }
+
+  /**
+   * Resize the ring without restarting the run. Growing keeps every retained
+   * frame; shrinking keeps the newest frames and clamps the Night cursor into
+   * the surviving window. This is how a mid-run Assist toggle changes depth.
+   */
+  setCapacity(capacityTicks: number): this {
+    const next = capacityTicks;
+    if (!Number.isInteger(next) || next <= 0) {
+      throw new RangeError('RewindBuffer capacity must be a positive integer');
+    }
+    if (next === this.capacityValue) return this;
+
+    const kept: RewindFrame[] = [];
+    if (this.hasFrame) {
+      const first = Math.max(
+        this.oldestTickValue,
+        this.headTickValue - next + 1,
+      );
+      for (let tick = first; tick <= this.headTickValue; tick += 1) {
+        const frame = this.frames[this.slot(tick)];
+        if (frame !== undefined && frame.tick === tick) kept.push(frame);
+      }
+    }
+
+    const previousCursor = this.cursorTickValue;
+    this.capacityValue = next;
+    this.frames = new Array<RewindFrame | undefined>(next);
+    for (const frame of kept) {
+      this.frames[frame.tick % next] = frame;
+    }
+    if (this.hasFrame && kept.length > 0) {
+      this.oldestTickValue = kept[0].tick;
+      if (previousCursor !== null) {
+        this.cursorTickValue = Math.max(
+          this.oldestTickValue,
+          Math.min(previousCursor, this.headTickValue),
+        );
+      }
+    }
+    return this;
+  }
+
+  /** Aliases used by the shell and probes that speak in ticks or ring sizes. */
+  resize(capacityTicks: number): this {
+    return this.setCapacity(capacityTicks);
+  }
+
+  setCapacityTicks(capacityTicks: number): this {
+    return this.setCapacity(capacityTicks);
   }
 
   /** Vocabulary used by the PRD's Day/Night table. */
@@ -362,7 +417,7 @@ export class RewindBuffer {
   }
 
   private slot(tick: number): number {
-    return tick % this.capacity;
+    return tick % this.capacityValue;
   }
 
   private readFrame(tick: number): RewindableState {

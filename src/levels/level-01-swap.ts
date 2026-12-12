@@ -39,6 +39,8 @@ export const level01Swap: LevelDef = {
     { x: 9.1, y: 3.25 },
   ],
   checkpoints: [{ x: -4.5, y: 0.5 }],
+  // Mid-route assist checkpoint before the Day wall.
+  assistCheckpoint: { x: 1, y: 0.5 },
   hints: [{ at: { x: 3.4, y: 2.2 }, text: 'SHIFT / X — swap' }],
   narrativeAfter: "The lamp went out a long time ago. You're what's left of it.",
 };

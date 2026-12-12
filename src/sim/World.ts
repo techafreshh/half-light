@@ -1,4 +1,10 @@
-import type { LevelDef, LevelMode, SolidDef, Vec2 } from '../levels/types.ts';
+import {
+  levelAssistCheckpoint,
+  type LevelDef,
+  type LevelMode,
+  type SolidDef,
+  type Vec2,
+} from '../levels/types.ts';
 import { createMoverStates, moverRect } from '../entities/Mover.ts';
 import type { GameMode, MoverState, PlayerState } from './types.ts';
 
@@ -97,6 +103,7 @@ export function normalizeLevel(level?: Partial<LevelDef> | null): LevelDef {
     input.goal && Number.isFinite(input.goal.x) && Number.isFinite(input.goal.y)
       ? { x: input.goal.x, y: input.goal.y }
       : { x: spawn.x + 10, y: spawn.y };
+  const assistCheckpoint = levelAssistCheckpoint(input);
 
   return {
     id: typeof input.id === 'string' ? input.id : 'sim-level',
@@ -110,6 +117,7 @@ export function normalizeLevel(level?: Partial<LevelDef> | null): LevelDef {
     emitters: Array.isArray(input.emitters) ? [...input.emitters] : [],
     sparks: Array.isArray(input.sparks) ? [...input.sparks] : [],
     checkpoints: Array.isArray(input.checkpoints) ? [...input.checkpoints] : [],
+    ...(assistCheckpoint ? { assistCheckpoint } : {}),
     ...(input.chaser ? { chaser: input.chaser } : {}),
     ...(Array.isArray(input.hazards) ? { hazards: [...input.hazards] } : {}),
     ...(Array.isArray(input.spikes) ? { spikes: [...input.spikes] } : {}),

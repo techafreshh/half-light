@@ -12,7 +12,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { CHASER_HEIGHT, CHASER_WIDTH } from '../entities/Chaser';
-import type { LevelDef } from '../levels/types';
+import type { LevelDef, Vec2 } from '../levels/types';
 import type { GameMode, SimState } from '../sim/types';
 import type { GhostData } from '../storage/SaveStore';
 import { GhostPlayer, type GhostFrame } from '../ghost/GhostPlayer';
@@ -160,6 +160,8 @@ export class Renderer {
   private readonly projectileVisuals = new Map<string, ShapeHandle>();
   private readonly sparkVisuals = new Map<string, ShapeHandle>();
   private readonly checkpointVisuals = new Map<string, ShapeHandle>();
+  /** Assist-only points appended to the authored checkpoint list at runtime. */
+  private extraCheckpoints: Vec2[] = [];
 
   private readonly trailSeries = new Map<string, TrailNode[]>();
   private readonly trailPositions = new Float32Array(MAX_TRAIL_VERTICES * 3);
@@ -255,6 +257,7 @@ export class Renderer {
 
   setLevel(level: LevelDef | null): void {
     this.level = level;
+    this.extraCheckpoints = [];
     // A ghost belongs to the level it was recorded on; the shell loads the
     // next level's PB immediately after this call.
     this.ghostPlayer.clear();
@@ -300,6 +303,25 @@ export class Renderer {
     this.staticEntries.push({ handle: goal, mode: 'both', role: 'goal' });
 
     this.syncStaticVisibility();
+  }
+
+  /**
+   * Add or remove the level's Assist checkpoint without rebuilding the level:
+   * the visual list follows the same append-only indices the sim uses.
+   */
+  setAssistCheckpoint(point: Vec2 | null): this {
+    this.extraCheckpoints = point ? [{ x: point.x, y: point.y }] : [];
+    return this;
+  }
+
+  setExtraCheckpoints(points: readonly Vec2[] | Vec2 | null): this {
+    const list = Array.isArray(points) ? points : points ? [points] : [];
+    this.extraCheckpoints = list.map((point) => ({ x: point.x, y: point.y }));
+    return this;
+  }
+
+  setAssistCheckpoints(points: readonly Vec2[] | Vec2 | null): this {
+    return this.setExtraCheckpoints(points);
   }
 
   resize(width: number, height: number, pixelRatio = this.pixelRatio): void {
@@ -901,7 +923,10 @@ export class Renderer {
 
   private updateCheckpoints(state: SimState): void {
     const active = new Set<string>();
-    const checkpoints = this.level?.checkpoints ?? [];
+    const checkpoints = [
+      ...(this.level?.checkpoints ?? []),
+      ...this.extraCheckpoints,
+    ];
     checkpoints.forEach((checkpoint, index) => {
       const key = `checkpoint-${index}`;
       const handle = this.ensureVisual(

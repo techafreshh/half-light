@@ -28,6 +28,21 @@ export const GAME_STATE_LABELS: Readonly<Record<GameState, string>> = {
 };
 
 /**
+ * Assist consumes wall time at 0.75x while the simulation keeps stepping in
+ * exact 1/60 s ticks. This is a shell-level scale, never a sim dt.
+ */
+export const ASSIST_SPEED_SCALE = 0.75;
+export const ASSIST_TIME_SCALE = ASSIST_SPEED_SCALE;
+export const ASSIST_SPEED = ASSIST_SPEED_SCALE;
+
+export function assistTimeScale(enabled: boolean): number {
+  return enabled ? ASSIST_SPEED_SCALE : 1;
+}
+
+export const assistSpeedScale = assistTimeScale;
+export const timeScaleForAssist = assistTimeScale;
+
+/**
  * Allowed screen transitions. Keeping the graph declarative makes impossible
  * flows (Title → Paused, Grid → Complete) fail loudly in tests instead of
  * producing a screen with no matching overlay.
@@ -50,6 +65,8 @@ export type GameAction =
   | 'pause'
   | 'resume'
   | 'toggle-pause'
+  | 'assist'
+  | 'toggle-assist'
   | 'restart'
   | 'complete'
   | 'next'
@@ -78,6 +95,7 @@ export type GameChangeListener = (
 export interface GameOptions {
   initialState?: GameState;
   levelIndex?: number;
+  assist?: boolean;
   onChange?: GameChangeListener;
 }
 
@@ -101,6 +119,8 @@ export class Game {
   static readonly initial: GameState = 'title';
   static readonly isState = isGameState;
   static readonly canTransition = canTransition;
+  static readonly assistSpeedScale = ASSIST_SPEED_SCALE;
+  static readonly ASSIST_SPEED_SCALE = ASSIST_SPEED_SCALE;
   static create(options?: GameOptions): Game {
     return new Game(options);
   }
@@ -108,6 +128,7 @@ export class Game {
   private stateValue: GameState;
   private previousStateValue: GameState | null = null;
   private levelIndexValue: number;
+  private assistValue: boolean;
   private readonly listeners = new Set<GameChangeListener>();
   private readonly onChange?: GameChangeListener;
 
@@ -117,6 +138,7 @@ export class Game {
       0,
       Math.trunc(options.levelIndex ?? 0),
     );
+    this.assistValue = options.assist === true;
     this.onChange = options.onChange;
   }
 
@@ -151,6 +173,33 @@ export class Game {
 
   get level(): number {
     return this.levelIndexValue;
+  }
+
+  /** Assist is a shell setting; the speed scale and sim depth derive from it. */
+  get assist(): boolean {
+    return this.assistValue;
+  }
+
+  get assistEnabled(): boolean {
+    return this.assistValue;
+  }
+
+  /** Wall time multiplier applied by the fixed-step accumulator. */
+  get timeScale(): number {
+    return assistTimeScale(this.assistValue);
+  }
+
+  get speedScale(): number {
+    return this.timeScale;
+  }
+
+  setAssist(enabled: boolean): boolean {
+    this.assistValue = Boolean(enabled);
+    return this.assistValue;
+  }
+
+  toggleAssist(): boolean {
+    return this.setAssist(!this.assistValue);
   }
 
   get isPlaying(): boolean {
@@ -341,6 +390,10 @@ export class Game {
         return this.resume();
       case 'toggle-pause':
         return this.togglePause();
+      case 'assist':
+      case 'toggle-assist':
+        this.toggleAssist();
+        return true;
       case 'restart':
         return this.restart();
       case 'complete':
@@ -377,6 +430,8 @@ export const GameState = {
   transitions: GAME_TRANSITIONS,
   labels: GAME_STATE_LABELS,
   initial: 'title' as GameState,
+  assistSpeedScale: ASSIST_SPEED_SCALE,
+  assistTimeScale,
   is: isGameState,
   can: canTransition,
 } as const;

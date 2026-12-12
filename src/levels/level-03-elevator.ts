@@ -53,6 +53,8 @@ export const level03Elevator: LevelDef = {
     { x: 10, y: 9.4 },
   ],
   checkpoints: [{ x: 1, y: 8.9 }],
+  // Assist checkpoint on the top exit platform, after the Night ride back up.
+  assistCheckpoint: { x: 5.5, y: 8.5 },
   hints: [{ at: { x: 0, y: 10.2 }, text: 'Ride down, then SHIFT / X back up' }],
 };
 
