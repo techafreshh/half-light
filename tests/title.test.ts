@@ -54,3 +54,140 @@ test('Title is importable without a DOM and stays inert', () => {
   assert.doesNotThrow(() => title.startFlicker(10).stopFlicker().destroy());
   assert.equal(createTitle({ flicker: false }).actions.length, 2);
 });
+
+function fakeTitleRoot(): {
+  root: ParentNode;
+  section: { hidden: boolean };
+  logoI: {
+    dataset: Record<string, string>;
+    classList: {
+      toggle(name: string, force?: boolean): boolean;
+      contains(name: string): boolean;
+    };
+  };
+} {
+  const classes = new Set<string>();
+  const logoI = {
+    dataset: {} as Record<string, string>,
+    classList: {
+      toggle(name: string, force?: boolean): boolean {
+        const enabled = force ?? !classes.has(name);
+        if (enabled) classes.add(name);
+        else classes.delete(name);
+        return enabled;
+      },
+      contains(name: string): boolean {
+        return classes.has(name);
+      },
+    },
+  };
+  const logo = {
+    querySelector: (selector: string) =>
+      selector === '.title-logo-i' ? logoI : null,
+  };
+  const section = {
+    hidden: false,
+    dataset: {} as Record<string, string>,
+    querySelector: (selector: string) =>
+      selector === '#title-logo' ? logo : null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    contains: () => false,
+  };
+  const root = {
+    querySelector: (selector: string) =>
+      selector === '#screen-title' ? section : null,
+  };
+  return { root: root as unknown as ParentNode, section, logoI };
+}
+
+test('hide stops the title flicker timer and show resumes it', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, section, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flickerIntervalMs: 520 });
+
+  try {
+    assert.equal(title.isVisible, true);
+    assert.equal(logoI.dataset.frame, '0');
+    t.mock.timers.tick(520);
+    assert.equal(logoI.dataset.frame, '1');
+    assert.equal(logoI.classList.contains('is-flicker'), true);
+
+    title.hide();
+    assert.equal(section.hidden, true);
+    assert.equal(title.isVisible, false);
+    const hiddenFrame = logoI.dataset.frame;
+    const hiddenClass = logoI.classList.contains('is-flicker');
+    t.mock.timers.tick(520 * 3);
+    assert.equal(logoI.dataset.frame, hiddenFrame, 'hidden title must not tick');
+    assert.equal(
+      logoI.classList.contains('is-flicker'),
+      hiddenClass,
+      'hidden title must not toggle classes',
+    );
+
+    title.show();
+    assert.equal(section.hidden, false);
+    assert.equal(title.isVisible, true);
+    assert.equal(logoI.dataset.frame, '0', 'show restarts the flicker');
+    t.mock.timers.tick(520);
+    assert.equal(logoI.dataset.frame, '1');
+    assert.equal(logoI.classList.contains('is-flicker'), true);
+  } finally {
+    title.destroy();
+  }
+});
+
+test('explicit stopFlicker stays stopped across hide/show', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flickerIntervalMs: 520 });
+
+  try {
+    t.mock.timers.tick(520);
+    assert.equal(logoI.dataset.frame, '1');
+    title.stopFlicker();
+    title.hide().show();
+    t.mock.timers.tick(520 * 3);
+    assert.equal(logoI.dataset.frame, '1', 'show must not resurrect a stopped flicker');
+  } finally {
+    title.destroy();
+  }
+});
+
+test('startFlicker while hidden defers ticking until show', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flickerIntervalMs: 520 });
+
+  try {
+    title.hide();
+    title.startFlicker(200);
+    t.mock.timers.tick(1000);
+    assert.equal(logoI.dataset.frame, '0', 'hidden title must not tick');
+    title.show();
+    t.mock.timers.tick(200);
+    assert.equal(logoI.dataset.frame, '1', 'deferred flicker starts on show');
+  } finally {
+    title.destroy();
+  }
+});
+
+test('flicker:false stays off through show and mount', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  const { root, logoI } = fakeTitleRoot();
+  const title = new Title({ root, flicker: false });
+
+  try {
+    title.hide().show();
+    title.mount(root);
+    t.mock.timers.tick(520 * 3);
+    assert.equal(logoI.dataset.frame, undefined, 'opted-out flicker never ticks');
+  } finally {
+    title.destroy();
+  }
+});
