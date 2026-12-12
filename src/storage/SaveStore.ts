@@ -155,6 +155,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Browsers disagree on the error shape, but all quota failures name or code it. */
+function isQuotaExceededError(error: unknown): boolean {
+  if (typeof error === 'string') return /quota/i.test(error);
+  if (!isRecord(error)) return false;
+  const name = typeof error.name === 'string' ? error.name : '';
+  if (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    error.code === 22 ||
+    error.code === 1014
+  ) {
+    return true;
+  }
+  return /quota/i.test(String(error.message ?? ''));
+}
+
 function asNonNegativeInteger(value: unknown, fallback: number): number {
   const numeric = typeof value === 'string' ? Number(value) : value;
   if (typeof numeric !== 'number' || !Number.isFinite(numeric)) return fallback;
@@ -253,6 +269,8 @@ function normalizeGhost(value: unknown, levelId: string): GhostData | null {
 export class SaveStore {
   private readonly explicitStorage: StorageLike | null;
   private readonly fallbackStorage: StorageLike;
+  /** Monotonic save stamp so eviction order survives enumerator order. */
+  private ghostSavedAt = 0;
 
   constructor(storage?: StorageLike | null) {
     this.explicitStorage = storage ?? null;
@@ -450,7 +468,17 @@ export class SaveStore {
   ): boolean {
     const { levelId: _levelId, ...rest } = ghost;
     void _levelId;
-    return this.write(ghostKey(levelId), { ...rest, levelId });
+    return this.write(ghostKey(levelId), {
+      ...rest,
+      levelId,
+      savedAt: this.nextGhostSavedAt(),
+    });
+  }
+
+  private nextGhostSavedAt(): number {
+    const now = Date.now();
+    this.ghostSavedAt = Math.max(now, this.ghostSavedAt + 1);
+    return this.ghostSavedAt;
   }
 
   /** Write a ghost only when it beats the stored PB time. */
@@ -503,13 +531,62 @@ export class SaveStore {
   }
 
   private write(key: string, value: unknown): boolean {
+    let serialized: string;
     try {
-      this.storage.setItem(key, JSON.stringify(value));
-      return true;
+      serialized = JSON.stringify(value);
     } catch {
-      // Quota or privacy errors degrade to defaults on the next load.
       return false;
     }
+    // A full localStorage is survivable: ghost replays are the largest
+    // disposable slice, so evict them oldest-first until the write fits.
+    const evicted = new Set<string>();
+    for (;;) {
+      try {
+        this.storage.setItem(key, serialized);
+        return true;
+      } catch (error) {
+        if (!isQuotaExceededError(error)) return false;
+        const oldest = this.oldestGhostKey(evicted);
+        if (oldest === null) return false;
+        evicted.add(oldest);
+        this.remove(oldest);
+        try {
+          console.warn(
+            `[half-light] localStorage quota exceeded; dropped oldest ghost ${oldest}`,
+          );
+        } catch {
+          // A missing console must not turn a safe fallback into a crash.
+        }
+      }
+    }
+  }
+
+  /**
+   * Ghost writes carry a save stamp; legacy records without one count as
+   * oldest. Key order breaks ties because browser enumerators are unordered.
+   */
+  private oldestGhostKey(excluded: ReadonlySet<string>): string | null {
+    let oldest: string | null = null;
+    let oldestStamp = Number.POSITIVE_INFINITY;
+    for (const key of this.allKeys()) {
+      if (!key.startsWith(GHOST_KEY_PREFIX) || excluded.has(key)) continue;
+      const raw = this.read(key);
+      const stamp =
+        isRecord(raw) &&
+        typeof raw.savedAt === 'number' &&
+        Number.isFinite(raw.savedAt)
+          ? raw.savedAt
+          : 0;
+      if (
+        oldest === null ||
+        stamp < oldestStamp ||
+        (stamp === oldestStamp && key < oldest)
+      ) {
+        oldest = key;
+        oldestStamp = stamp;
+      }
+    }
+    return oldest;
   }
 
   private remove(key: string): void {
