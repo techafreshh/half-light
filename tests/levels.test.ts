@@ -28,6 +28,7 @@ import {
   nextLevelId,
 } from '../src/levels/index.ts';
 import { isLevelDef, type LevelDef } from '../src/levels/types.ts';
+import { Game } from '../src/game/Game.ts';
 import {
   DEATH_FREEZE_TICKS,
   FALL_OUT_DEPTH,
@@ -213,6 +214,21 @@ test('levels unlock linearly through the saved progress', () => {
   assert.equal(nextLevelId(9), 'level-10-the-finale');
   assert.equal(nextLevelId(10), null);
   assert.equal(nextLevelId('missing'), null);
+});
+
+test('Game.next() follows the registry order at every level', () => {
+  for (let index = 0; index < LEVEL_COUNT; index += 1) {
+    const game = new Game({ initialState: 'complete', levelIndex: index });
+    assert.equal(game.levelCount, LEVEL_COUNT);
+    assert.equal(game.next(), true);
+    const expected = nextLevelId(index + 1);
+    if (expected === null) {
+      assert.equal(game.state, 'epilogue', `level ${index + 1} ends the run`);
+      continue;
+    }
+    assert.equal(game.state, 'playing', `level ${index + 1} must go on`);
+    assert.equal(LEVEL_REGISTRY[game.levelIndex].id, expected);
+  }
 });
 
 test('Level 1 carries the authored swap teaching data', () => {

@@ -473,6 +473,9 @@ interface HalfLightDebugApi {
   stepSim(ticks?: number, frame?: Partial<InputFrame>): SimEvent[] | null;
   getState(): SimState;
   getGameState(): GameState;
+  /** 0-based level the shell is on; Next advances it. */
+  readonly levelIndex: number;
+  getLevelIndex(): number;
   getHudState(): HudState;
   getHud(): Hud;
   collectSpark(index?: number): boolean;
@@ -612,6 +615,7 @@ function boot(): void {
   // A real authored level runs through Sim; shell slots keep the preview.
   let activeSim: Sim | null = null;
   let activeDef: LevelDef | null = null;
+  let activeLevelIndex: number | null = null;
   const ghostPlayer = new GhostPlayer();
   let ghostRecorder: GhostRecorder | null = null;
   let activeGhost: GhostData | null = null;
@@ -800,6 +804,7 @@ function boot(): void {
 
   const game = new Game({
     assist: settings.assist,
+    levelCount: LEVEL_SLOTS.length,
     onChange: () => syncScreens(),
   });
   const keyboard = createKeyboard();
@@ -870,6 +875,11 @@ function boot(): void {
     // and debug state come from the preview instead of a frozen run.
     if (state === 'grid' || state === 'title' || state === 'epilogue') {
       exitActiveLevel();
+    } else if (state === 'playing' && activeLevelIndex !== game.levelIndex) {
+      // Next/start moved the shell's index; load that level instead of leaving
+      // a stale sim under the playing screen. startLevel sets activeLevelIndex
+      // before game.start(), so its nested notification cannot re-enter here.
+      startLevel(game.levelIndex);
     }
   }
 
@@ -914,6 +924,7 @@ function boot(): void {
   }
 
   function exitActiveLevel(): void {
+    activeLevelIndex = null;
     if (!activeSim && !activeDef) return;
     activeSim = null;
     activeDef = null;
@@ -1029,6 +1040,7 @@ function boot(): void {
       Math.max(0, Math.trunc(index) || 0),
       LEVEL_SLOTS.length - 1,
     );
+    activeLevelIndex = safe;
     const entry = getLevelEntry(safe + 1);
     audio.setMode('day', { playSfx: false });
     previewInput.jumpBufferTicks = 0;
@@ -1121,11 +1133,9 @@ function boot(): void {
         game.completeLevel();
         break;
       case 'next':
-        if (game.levelIndex < LEVEL_SLOTS.length - 1) {
-          startLevel(game.levelIndex + 1);
-        } else {
-          game.next();
-        }
+        // The shell owns the next-level-or-epilogue decision; syncScreens
+        // loads whichever level it chose.
+        game.next();
         break;
       case 'epilogue':
         game.showEpilogue();
@@ -1685,6 +1695,12 @@ function boot(): void {
       },
       getGameState(): GameState {
         return game.state;
+      },
+      get levelIndex(): number {
+        return game.levelIndex;
+      },
+      getLevelIndex(): number {
+        return game.levelIndex;
       },
       getHudState(): HudState {
         return hud.state;
