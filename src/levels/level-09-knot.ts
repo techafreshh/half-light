@@ -96,6 +96,9 @@ export const level09Knot: LevelDef = {
     { x: 28.5, y: 1.2 },
   ],
   checkpoints: [{ x: 0.2, y: 8.9 }],
+  // Assist checkpoint on the far floor, after the crumble span and before the
+  // patrol stretch; appended at runtime so the spawn checkpoint keeps index 0.
+  assistCheckpoint: { x: 28.5, y: 0.9 },
   hints: [],
   narrativeAfter:
     "It isn't part of the past. It's what's left when the past is gone.",

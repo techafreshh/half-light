@@ -48,6 +48,8 @@ export const level06Cannon: LevelDef = {
     { x: 10.6, y: 2.6 },
   ],
   checkpoints: [{ x: -6.5, y: 0.5 }],
+  // Mid-lane assist checkpoint on the ground route.
+  assistCheckpoint: { x: 3, y: 0.5 },
   hints: [{ at: { x: -3.2, y: 3.2 }, text: 'THE CANNON — rewind the shot' }],
 };
 

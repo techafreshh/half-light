@@ -1,7 +1,7 @@
 import { AudioEngine, createWebAudioContext } from './audio/AudioEngine';
 import { isDoorOpen, openDoor } from './entities/Door';
 import { applySparkMask, sparkMask } from './entities/Spark';
-import { Game, type GameState } from './game/Game';
+import { Game, assistTimeScale, type GameState } from './game/Game';
 import { GhostPlayer, type GhostFrame } from './ghost/GhostPlayer';
 import { GhostRecorder } from './ghost/GhostRecorder';
 import { startLoop } from './game/Loop';
@@ -12,7 +12,7 @@ import {
 } from './input/Keyboard';
 import { IDLE_INPUT_FRAME, type InputFrame } from './input/InputFrame';
 import { LEVEL_REGISTRY, getLevelEntry } from './levels/index';
-import type { LevelDef } from './levels/types';
+import type { LevelDef, Vec2 } from './levels/types';
 import {
   DAY_PALETTE,
   NIGHT_PALETTE,
@@ -413,6 +413,18 @@ interface HalfLightDebugApi {
   saveGhost(timeMs?: number): boolean;
   setAssist(enabled: boolean): boolean;
   toggleAssist(): boolean;
+  /** Live Assist state and the wall-clock scale the loop is applying. */
+  readonly assist: boolean;
+  readonly assistEnabled: boolean;
+  readonly timeScale: number;
+  readonly speedScale: number;
+  getAssist(): boolean;
+  getTimeScale(): number;
+  /** Effective checkpoints, including the Assist point while it is enabled. */
+  readonly checkpoints: readonly Vec2[];
+  readonly assistCheckpoint: Vec2 | null;
+  readonly extraCheckpoint: Vec2 | null;
+  readonly effectiveLevel: LevelDef;
   showEpilogue(): void;
   /** Authored simulation currently on screen; null on shell/preview screens. */
   readonly sim: Sim | null;
@@ -583,6 +595,9 @@ function boot(): void {
   });
   let progress = saveStore.loadProgress();
   let settings = saveStore.loadSettings();
+  // A run that ever enabled Assist stays flagged even if it is turned back
+  // off before the door, so its PB cannot look like an unassisted run.
+  let assistUsed = false;
   let postFxFallbackEnabled = settings.postFx;
   let tickCount = 0;
   let lastFrame: InputFrame = { ...IDLE_INPUT_FRAME };
@@ -705,8 +720,17 @@ function boot(): void {
   function setAssistEnabled(enabled: boolean): boolean {
     settings = { ...settings, assist: Boolean(enabled) };
     saveStore.saveSettings({ assist: settings.assist });
+    // A mid-run toggle is immediate: the live sim deepens/trims its ring and
+    // enables/removes the extra checkpoint, while the loop reads the new wall
+    // scale on its next frame.
+    activeSim?.setAssist(settings.assist);
+    ghostRecorder?.setAssist(settings.assist);
+    if (settings.assist && activeSim) assistUsed = true;
+    game.setAssist(settings.assist);
+    renderer?.setAssistCheckpoint(activeSim?.assistCheckpoint ?? null);
     syncPauseUi();
     renderGrid();
+    if (renderer) drawFrame();
     return settings.assist;
   }
 
@@ -771,7 +795,10 @@ function boot(): void {
   });
   syncPostFxUi();
 
-  const game = new Game({ onChange: () => syncScreens() });
+  const game = new Game({
+    assist: settings.assist,
+    onChange: () => syncScreens(),
+  });
   const keyboard = createKeyboard();
   const title = new Title({
     onAction: (action: TitleAction) => {
@@ -887,6 +914,7 @@ function boot(): void {
     if (!activeSim && !activeDef) return;
     activeSim = null;
     activeDef = null;
+    assistUsed = false;
     ghostRecorder = null;
     activeGhost = null;
     ghostPlayer.clear();
@@ -915,7 +943,7 @@ function boot(): void {
       const entry = {
         timeMs: Math.max(0, Math.round((persistent.timerTicks / 60) * 1000)),
         deaths: persistent.deaths,
-        assist: activeSim.assist,
+        assist: activeSim.assist || assistUsed,
       };
       const isPb = !best[slot.id] || entry.timeMs < best[slot.id].timeMs;
       if (isPb) {
@@ -923,6 +951,7 @@ function boot(): void {
         saveStore.saveBest(best);
         // The PB ghost replaces the stored slot only when it is strictly
         // faster; a tied or slower run leaves the old replay untouched.
+        ghostRecorder?.setAssist(entry.assist);
         if (ghostRecorder?.save(saveStore, entry.timeMs)) {
           activeGhost = saveStore.loadGhost(slot.id);
           ghostPlayer.load(activeGhost);
@@ -975,7 +1004,9 @@ function boot(): void {
         assist: saveStore.loadSettings().assist,
       });
       seedSavedSparks(activeSim, activeDef);
+      assistUsed = activeSim.assist;
       renderer?.setLevel(activeDef);
+      renderer?.setAssistCheckpoint(activeSim.assistCheckpoint);
       setMode('day');
       ghostRecorder = new GhostRecorder({
         levelId: activeDef.id,
@@ -1012,9 +1043,11 @@ function boot(): void {
       // Collected sparks are level progress, not run state: a replay starts
       // with the saved bitmask already restored.
       seedSavedSparks(activeSim, entry.def);
+      assistUsed = activeSim.assist;
       // The preview mirror stays on Day so shell backdrops never inherit Night.
       simState.mode = 'day';
       renderer?.setLevel(entry.def);
+      renderer?.setAssistCheckpoint(activeSim.assistCheckpoint);
       renderer?.setMode('day');
       ghostRecorder = new GhostRecorder({
         levelId: entry.def.id,
@@ -1148,6 +1181,10 @@ function boot(): void {
           activatedCheckpoints: [...persistent.activatedCheckpoints],
           chaser: chaser ? { ...chaser } : null,
         },
+        assist: settings.assist,
+        timeScale: activeSim?.timeScale ?? assistTimeScale(settings.assist),
+        checkpoints: activeSim?.checkpoints ?? [],
+        assistCheckpoint: activeSim?.assistCheckpoint ?? null,
         background: background(),
         ageOf: activeSim ? activeSim.ageOf() : 0,
         cursorAge: activeSim
@@ -1190,6 +1227,19 @@ function boot(): void {
     app?.setAttribute('data-jump-held', String(sample.frame.jumpHeld));
     app?.setAttribute('data-swap-pressed', String(sample.frame.swapPressed));
     app?.setAttribute('data-sim-status', simSnapshot.status);
+    app?.setAttribute('data-assist', String(settings.assist));
+    app?.setAttribute(
+      'data-time-scale',
+      String(activeSim?.timeScale ?? assistTimeScale(settings.assist)),
+    );
+    app?.setAttribute(
+      'data-speed-scale',
+      String(activeSim?.timeScale ?? assistTimeScale(settings.assist)),
+    );
+    app?.setAttribute(
+      'data-checkpoints',
+      String(activeSim?.checkpoints.length ?? 0),
+    );
     app?.setAttribute('data-deaths', String(persistent.deaths));
     app?.setAttribute('data-timer-ticks', String(persistent.timerTicks));
     app?.setAttribute('data-spark-mask', String(activeSim?.sparkMask ?? 0));
@@ -1313,7 +1363,9 @@ function boot(): void {
       audioEngine: audio,
       levels: LEVEL_SLOTS,
       get level(): LevelDef {
-        return activeDef ?? PREVIEW_LEVEL;
+        // While a run is live, report the effective level the sim is using so
+        // probes see the Assist checkpoint appended by a mid-run toggle.
+        return activeSim?.level ?? activeDef ?? PREVIEW_LEVEL;
       },
       get progress(): ProgressState {
         return saveStore.loadProgress();
@@ -1408,6 +1460,7 @@ function boot(): void {
       },
       saveGhost(timeMs?: number): boolean {
         if (!ghostRecorder) return false;
+        ghostRecorder.setAssist(Boolean(activeSim?.assist) || assistUsed);
         const saved = ghostRecorder.save(
           saveStore,
           timeMs ?? ghostRecorder.timeMs,
@@ -1421,6 +1474,36 @@ function boot(): void {
       },
       setAssist: setAssistEnabled,
       toggleAssist: toggleAssistEnabled,
+      get assist(): boolean {
+        return settings.assist;
+      },
+      get assistEnabled(): boolean {
+        return settings.assist;
+      },
+      get timeScale(): number {
+        return activeSim?.timeScale ?? assistTimeScale(settings.assist);
+      },
+      get speedScale(): number {
+        return activeSim?.speedScale ?? assistTimeScale(settings.assist);
+      },
+      getAssist(): boolean {
+        return settings.assist;
+      },
+      getTimeScale(): number {
+        return activeSim?.timeScale ?? assistTimeScale(settings.assist);
+      },
+      get checkpoints(): readonly Vec2[] {
+        return activeSim?.checkpoints ?? [];
+      },
+      get assistCheckpoint(): Vec2 | null {
+        return activeSim?.assistCheckpoint ?? null;
+      },
+      get extraCheckpoint(): Vec2 | null {
+        return activeSim?.assistCheckpoint ?? null;
+      },
+      get effectiveLevel(): LevelDef {
+        return activeSim?.level ?? activeDef ?? PREVIEW_LEVEL;
+      },
       showEpilogue(): void {
         // The epilogue is only reachable through the complete card (see the
         // transition graph), so route there instead of silently no-oping
@@ -1835,29 +1918,35 @@ function boot(): void {
   updateAudioUi();
   drawFrame();
 
-  startLoop(canvas, {
-    tick,
-    render: drawFrame,
-    resize: (width, height, pixelRatio) => {
-      if (renderer) renderer.resize(width, height, pixelRatio);
-      else {
-        const state = currentSimState();
-        drawFallback(
-          canvas,
-          state.mode,
-          state,
-          (activeDef ?? PREVIEW_LEVEL).spawn.x,
-          ghostPlayer.visible
-            ? {
-                x: ghostPlayer.x,
-                y: ghostPlayer.y,
-                spawnY: (activeDef ?? PREVIEW_LEVEL).spawn.y,
-              }
-            : null,
-        );
-      }
+  startLoop(
+    canvas,
+    {
+      tick,
+      render: drawFrame,
+      resize: (width, height, pixelRatio) => {
+        if (renderer) renderer.resize(width, height, pixelRatio);
+        else {
+          const state = currentSimState();
+          drawFallback(
+            canvas,
+            state.mode,
+            state,
+            (activeDef ?? PREVIEW_LEVEL).spawn.x,
+            ghostPlayer.visible
+              ? {
+                  x: ghostPlayer.x,
+                  y: ghostPlayer.y,
+                  spawnY: (activeDef ?? PREVIEW_LEVEL).spawn.y,
+                }
+              : null,
+          );
+        }
+      },
     },
-  });
+    // Read every frame, so Assist toggled from pause changes wall-time
+    // consumption immediately while ticks stay at exactly 1/60 s.
+    { timeScale: () => assistTimeScale(settings.assist) },
+  );
 }
 
 boot();

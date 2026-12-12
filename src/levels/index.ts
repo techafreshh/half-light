@@ -1,4 +1,8 @@
 import type { LevelDef } from './types.ts';
+import {
+  levelAssistCheckpoint,
+  levelCheckpointsFor,
+} from './types.ts';
 import { level01Swap } from './level-01-swap.ts';
 import { level02Momentum } from './level-02-momentum.ts';
 import { level03Elevator } from './level-03-elevator.ts';
@@ -75,6 +79,37 @@ export interface LevelEntry {
 }
 
 export type LevelRef = number | string;
+
+/** Re-exported so probes can resolve the Assist point from the registry. */
+export {
+  assistCheckpointFor,
+  checkpointsForAssist,
+  effectiveCheckpoints,
+  extraCheckpointFor,
+  getAssistCheckpoint,
+  levelAssistCheckpoint,
+  levelCheckpointsFor,
+} from './types.ts';
+
+/**
+ * The alternate checkpoint a level enables under Assist, if it authors one.
+ * Kept here as a convenience for callers holding a registry id rather than
+ * the level object itself.
+ */
+export function assistCheckpointForLevel(
+  ref: LevelRef,
+): { x: number; y: number } | null {
+  return levelAssistCheckpoint(getLevelDef(ref));
+}
+
+/** Ordered checkpoints for a registry level with the Assist point appended. */
+export function checkpointsForLevel(
+  ref: LevelRef,
+  assist: boolean,
+): { x: number; y: number }[] {
+  const level = getLevelDef(ref);
+  return level ? levelCheckpointsFor(level, assist) : [];
+}
 
 /**
  * Ordered 1-10 registry. Ids and names match the shipped level grid, and only

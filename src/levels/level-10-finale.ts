@@ -52,6 +52,8 @@ export const level10Finale: LevelDef = {
     { x: -8, y: 0.5 },
     { x: 24, y: 0.5 },
   ],
+  // Assist checkpoint late in the escape corridor.
+  assistCheckpoint: { x: 40, y: 0.5 },
   hints: [
     {
       at: { x: -6.4, y: 2.4 },

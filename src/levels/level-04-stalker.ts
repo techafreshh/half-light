@@ -56,6 +56,8 @@ export const level04Stalker: LevelDef = {
     { x: 12.9, y: 1.2 },
   ],
   checkpoints: [{ x: -8, y: 0.5 }],
+  // Mid-corridor assist checkpoint under the Day canopy.
+  assistCheckpoint: { x: 4.5, y: 0.5 },
   hints: [
     { at: { x: -6.2, y: 2.4 }, text: 'SHIFT / X — let the stalker walk back' },
   ],

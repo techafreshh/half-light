@@ -77,6 +77,8 @@ export const level07Window: LevelDef = {
     { x: 91, y: 3.2 },
   ],
   checkpoints: [{ x: 0, y: 0.5 }],
+  // Assist checkpoint at the shutter, the long run's only stop.
+  assistCheckpoint: { x: 52.5, y: 0.5 },
   hints: [
     {
       at: { x: 44, y: 2.2 },

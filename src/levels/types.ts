@@ -96,6 +96,17 @@ export interface LevelDef {
   sparks: Vec2[];
   /** Ordered checkpoints; assist mode may add one extra later. */
   checkpoints: Vec2[];
+  /**
+   * The level-defined alternate checkpoint that exists only while Assist is
+   * enabled. Authored levels put it mid-route; it is appended after the
+   * ordered checkpoints so existing checkpoint indices never move.
+   */
+  assistCheckpoint?: Vec2 | null;
+  /** Aliases accepted for authored data and older probe vocabulary. */
+  alternateCheckpoint?: Vec2 | null;
+  extraCheckpoint?: Vec2 | null;
+  altCheckpoint?: Vec2 | null;
+  assistCheckpoints?: Vec2[] | null;
   /** The finale's persistent pursuer; absent on every other level. */
   chaser?: ChaserDef | null;
   /** Optional spike/lava rects. Contact is lethal in either mode. */
@@ -127,6 +138,57 @@ export function isLevelDef(value: unknown): value is LevelDef {
   return LEVEL_DEF_FIELDS.every((field) => field in level);
 }
 
+function point(value: unknown): Vec2 | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!Number.isFinite(record.x) || !Number.isFinite(record.y)) return null;
+  return { x: record.x as number, y: record.y as number };
+}
+
+/**
+ * The level-defined extra checkpoint, accepting every authored spelling.
+ * Returns a copy so callers cannot mutate the level definition by accident.
+ */
+export function levelAssistCheckpoint(
+  level: Partial<LevelDef> | null | undefined,
+): Vec2 | null {
+  if (!level) return null;
+  const candidates = [
+    level.assistCheckpoint,
+    level.alternateCheckpoint,
+    level.extraCheckpoint,
+    level.altCheckpoint,
+    level.assistCheckpoints?.[0],
+  ];
+  for (const candidate of candidates) {
+    const resolved = point(candidate);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+/** Canonical name plus the vocabulary older level data may use. */
+export const getAssistCheckpoint = levelAssistCheckpoint;
+export const assistCheckpointFor = levelAssistCheckpoint;
+export const extraCheckpointFor = levelAssistCheckpoint;
+
+/** Ordered checkpoints with the Assist-only point appended when enabled. */
+export function levelCheckpointsFor(
+  level: Pick<LevelDef, 'checkpoints'> & Partial<LevelDef>,
+  assist: boolean,
+): Vec2[] {
+  const checkpoints = Array.isArray(level.checkpoints)
+    ? level.checkpoints.map((checkpoint) => ({ ...checkpoint }))
+    : [];
+  if (!assist) return checkpoints;
+  const extra = levelAssistCheckpoint(level);
+  if (extra) checkpoints.push(extra);
+  return checkpoints;
+}
+
+export const effectiveCheckpoints = levelCheckpointsFor;
+export const checkpointsForAssist = levelCheckpointsFor;
+
 /**
  * Runtime mirror of the type contract so JS probes and validators can inspect
  * the required fields without a TypeScript compiler.
@@ -134,4 +196,6 @@ export function isLevelDef(value: unknown): value is LevelDef {
 export const LevelDef = {
   fields: LEVEL_DEF_FIELDS,
   is: isLevelDef,
+  assistCheckpoint: levelAssistCheckpoint,
+  checkpointsFor: levelCheckpointsFor,
 } as const;

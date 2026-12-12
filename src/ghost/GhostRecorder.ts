@@ -113,7 +113,7 @@ function isSimState(value: unknown): value is SimState {
  */
 export class GhostRecorder {
   readonly levelId: string;
-  readonly assist: boolean;
+  private assistValue: boolean;
   /** Flat [x, y, x, y, ...] in tile units, quantised to 0.01. */
   readonly frames: number[] = [];
   /** One packed mode per tick: 0 = day, 1 = night. */
@@ -139,7 +139,20 @@ export class GhostRecorder {
         (typeof options.level === 'string' ? options.level : options.level?.id) ??
         'level',
     );
-    this.assist = options.assist === true;
+    this.assistValue = options.assist === true;
+  }
+
+  get assist(): boolean {
+    return this.assistValue;
+  }
+
+  /**
+   * Latch the Assist flag: once any part of a recording ran assisted, the
+   * saved ghost must say so even if Assist is switched back off mid-run.
+   */
+  setAssist(enabled: boolean): boolean {
+    this.assistValue = this.assistValue || Boolean(enabled);
+    return this.assistValue;
   }
 
   /** Number of recorded ticks (frames array length / 2). */

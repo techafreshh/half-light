@@ -1,7 +1,10 @@
 import {
   activateCheckpoint,
+  assistCheckpoint as levelAssistCheckpoint,
+  checkpointsForAssist,
   checkpointPosition,
   isCheckpointActive,
+  parseCheckpointIndex,
   playerTouchesCheckpoint,
 } from '../entities/Checkpoint.ts';
 import {
@@ -37,6 +40,7 @@ import {
 } from '../entities/Projectile.ts';
 import type { InputFrame } from '../input/InputFrame.ts';
 import type { LevelDef, Rect, SolidDef, Vec2 } from '../levels/types.ts';
+import { assistTimeScale } from '../game/Game.ts';
 import type { SimEvent } from './events.ts';
 import { acceptSwap, normalizeInput, stepPlayer } from './Player.ts';
 import {
@@ -186,16 +190,20 @@ function resolveConstructorArgs(
  * advances exactly 1/60 s; no DOM, wall clock or ambient randomness is consulted.
  */
 export class Sim {
-  readonly assist: boolean;
   /** History the Night layer reads back through; Day records into it. */
   readonly rewindBuffer: RewindBuffer;
   world: World;
   state: SimState;
 
+  private assistValue: boolean;
+  /** Authored checkpoints, kept separate so Assist can append without moving indices. */
+  private baseCheckpoints: Vec2[] = [];
+  private assistCheckpointPoint: Vec2 | null = null;
   private readonly playerOverrides: Partial<PlayerState>;
   /** World snapshot captured the moment the latest checkpoint was touched. */
   private checkpointWorld: RewindableState = createEmptyRewindableState();
   private respawnPoint: Vec2 = { x: 0, y: 0 };
+  private respawnCheckpointIndex: number | null = null;
   private checkpointMode: GameMode = 'day';
   private deathFreezeRemaining = 0;
 
@@ -204,10 +212,10 @@ export class Sim {
     options: SimOptions = {},
   ) {
     const resolved = resolveConstructorArgs(levelOrOptions, options);
-    this.assist = Boolean(resolved.options.assist);
+    this.assistValue = Boolean(resolved.options.assist);
     // Built before the first state so buildState can seed tick 0.
     this.rewindBuffer = new RewindBuffer(
-      this.assist ? ASSIST_REWIND_CAPACITY : REWIND_CAPACITY,
+      this.assistValue ? ASSIST_REWIND_CAPACITY : REWIND_CAPACITY,
     );
     this.playerOverrides = {
       ...pickPlayerFields(resolved.options),
@@ -217,7 +225,130 @@ export class Sim {
         : {}),
     };
     this.world = new World(resolved.level ?? resolved.options.level);
+    this.captureAssistCheckpoint();
     this.state = this.buildState();
+  }
+
+  /**
+   * Assist is live shell state, not a constructor-only flag: a mid-run toggle
+   * changes the speed scale, the ring depth and the extra checkpoint without
+   * rebuilding the level.
+   */
+  get assist(): boolean {
+    return this.assistValue;
+  }
+
+  set assist(enabled: boolean) {
+    this.setAssist(enabled);
+  }
+
+  get assistEnabled(): boolean {
+    return this.assistValue;
+  }
+
+  /** Wall-clock multiplier the shell applies; sim ticks stay at 1/60 s. */
+  get speedScale(): number {
+    return assistTimeScale(this.assistValue);
+  }
+
+  get timeScale(): number {
+    return this.speedScale;
+  }
+
+  /** Effective level data, including the Assist-only checkpoint when enabled. */
+  get level(): LevelDef {
+    return this.world.level;
+  }
+
+  get effectiveLevel(): LevelDef {
+    return this.world.level;
+  }
+
+  get checkpoints(): Vec2[] {
+    return this.world.level.checkpoints.map((checkpoint) => ({
+      ...checkpoint,
+    }));
+  }
+
+  get assistCheckpoint(): Vec2 | null {
+    return this.assistValue && this.assistCheckpointPoint
+      ? { ...this.assistCheckpointPoint }
+      : null;
+  }
+
+  get extraCheckpoint(): Vec2 | null {
+    return this.assistCheckpoint;
+  }
+
+  get alternateCheckpoint(): Vec2 | null {
+    return this.assistCheckpoint;
+  }
+
+  setAssist(enabled: boolean): boolean {
+    const next = Boolean(enabled);
+    if (next === this.assistValue) return this.assistValue;
+    this.assistValue = next;
+    this.rewindBuffer.setCapacity(
+      next ? ASSIST_REWIND_CAPACITY : REWIND_CAPACITY,
+    );
+    this.applyAssistCheckpoints();
+    if (!next) this.demoteAssistRespawn();
+    return this.assistValue;
+  }
+
+  setAssistEnabled(enabled: boolean): boolean {
+    return this.setAssist(enabled);
+  }
+
+  toggleAssist(): boolean {
+    return this.setAssist(!this.assistValue);
+  }
+
+  private captureAssistCheckpoint(): void {
+    this.baseCheckpoints = this.world.level.checkpoints.map((checkpoint) => ({
+      ...checkpoint,
+    }));
+    this.assistCheckpointPoint = levelAssistCheckpoint(this.world.level);
+    this.applyAssistCheckpoints();
+  }
+
+  /** Rebuild the effective list from authored data so toggles are idempotent. */
+  private applyAssistCheckpoints(): void {
+    this.world.level.checkpoints = checkpointsForAssist(
+      {
+        ...this.world.level,
+        checkpoints: this.baseCheckpoints,
+        assistCheckpoint: this.assistCheckpointPoint,
+      },
+      this.assistValue,
+    );
+  }
+
+  /**
+   * Turning Assist off removes the extra index; if the run was parked on it,
+   * fall back to the last authored checkpoint instead of silently using spawn.
+   */
+  private demoteAssistRespawn(): void {
+    if (
+      this.respawnCheckpointIndex === null ||
+      this.respawnCheckpointIndex < this.baseCheckpoints.length
+    ) {
+      return;
+    }
+    const activated = this.state.persistent.activatedCheckpoints;
+    let fallback: number | null = null;
+    for (let cursor = activated.length - 1; cursor >= 0; cursor -= 1) {
+      const index = parseCheckpointIndex(activated[cursor]);
+      if (index !== null && index < this.baseCheckpoints.length) {
+        fallback = index;
+        break;
+      }
+    }
+    this.respawnCheckpointIndex = fallback;
+    this.respawnPoint =
+      fallback === null
+        ? { ...this.world.level.spawn }
+        : { ...this.baseCheckpoints[fallback] };
   }
 
   private buildState(): SimState {
@@ -250,6 +381,7 @@ export class Sim {
     this.rewindBuffer.record(state.world, 0);
     this.checkpointWorld = cloneRewindableState(state.world);
     this.respawnPoint = { x: spawn.x, y: spawn.y };
+    this.respawnCheckpointIndex = null;
     this.checkpointMode = state.mode;
     this.deathFreezeRemaining = 0;
     return state;
@@ -445,6 +577,7 @@ export class Sim {
 
   setLevel(level?: SimLevelInput): void {
     this.world = new World(level);
+    this.captureAssistCheckpoint();
     this.state = this.buildState();
   }
 
@@ -692,6 +825,10 @@ export class Sim {
       this.respawnPoint = { x: point.x, y: point.y };
     }
     this.checkpointWorld = cloneRewindableState(this.state.world);
+    this.respawnCheckpointIndex =
+      typeof indexOrId === 'number'
+        ? indexOrId
+        : parseCheckpointIndex(indexOrId);
     this.checkpointMode = this.state.mode;
   }
 

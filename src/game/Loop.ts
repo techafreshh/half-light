@@ -1,3 +1,5 @@
+import { ASSIST_SPEED_SCALE, assistTimeScale } from './Game.ts';
+
 export const TICK_RATE = 60;
 export const FIXED_STEP_SECONDS = 1 / TICK_RATE;
 export const FIXED_STEP = FIXED_STEP_SECONDS;
@@ -18,6 +20,44 @@ export interface LoopHandlers {
 export interface LoopOptions {
   fixedStepSeconds?: number;
   maxFrameSeconds?: number;
+  /**
+   * Wall-clock multiplier. A function is re-read every frame so a live Assist
+   * toggle takes effect on the next frame without rebuilding the loop.
+   */
+  timeScale?: number | (() => number);
+  /** Shorthand for timeScale 0.75 while Assist starts enabled. */
+  assist?: boolean;
+}
+
+/** Accept a scale, an Assist flag, or an options bag in the scale position. */
+export type TimeScaleInput =
+  | number
+  | boolean
+  | { timeScale?: number; assist?: boolean };
+
+function resolveTimeScale(input?: TimeScaleInput): number {
+  if (typeof input === 'number') {
+    return Number.isFinite(input) && input >= 0 ? input : 1;
+  }
+  if (typeof input === 'boolean') return assistTimeScale(input);
+  if (input && typeof input === 'object') {
+    if (
+      typeof input.timeScale === 'number' &&
+      Number.isFinite(input.timeScale) &&
+      input.timeScale >= 0
+    ) {
+      return input.timeScale;
+    }
+    return assistTimeScale(input.assist === true);
+  }
+  return 1;
+}
+
+function loopTimeScale(options: LoopOptions): number {
+  const scale = options.timeScale;
+  if (typeof scale === 'function') return resolveTimeScale(scale());
+  if (scale !== undefined) return resolveTimeScale(scale);
+  return assistTimeScale(options.assist === true);
 }
 
 export interface Loop {
@@ -39,9 +79,12 @@ export function advanceAccumulator(
   elapsedSeconds: number,
   fixedStepSeconds: number = FIXED_STEP_SECONDS,
   maxFrameSeconds: number = MAX_FRAME_SECONDS,
+  timeScale: TimeScaleInput = 1,
 ): AccumulatorAdvance {
   const step = fixedStepSeconds > 0 ? fixedStepSeconds : FIXED_STEP_SECONDS;
-  const elapsed = Math.min(Math.max(elapsedSeconds, 0), maxFrameSeconds);
+  const scale = resolveTimeScale(timeScale);
+  const elapsed =
+    Math.min(Math.max(elapsedSeconds, 0), maxFrameSeconds) * scale;
   let remaining = accumulator + elapsed;
   let ticks = 0;
   while (remaining >= step) {
@@ -67,6 +110,7 @@ export function startLoop(
 ): Loop {
   const fixedStep = options.fixedStepSeconds ?? FIXED_STEP_SECONDS;
   const maxFrame = options.maxFrameSeconds ?? MAX_FRAME_SECONDS;
+  const fixedTimeScale = options.timeScale;
   let running = true;
   let frameId = 0;
   let lastTime = performance.now();
@@ -92,6 +136,7 @@ export function startLoop(
       elapsedSeconds,
       fixedStep,
       maxFrame,
+      typeof fixedTimeScale === 'function' ? fixedTimeScale() : loopTimeScale(options),
     );
     accumulator = advance.accumulator;
     lastTime = now;
@@ -126,12 +171,16 @@ export function stopLoop(loop: Loop | null | undefined): void {
   loop?.stop();
 }
 
+export const ASSIST_ACCUMULATOR_SCALE = ASSIST_SPEED_SCALE;
+
 /** Runtime mirror of the Loop contract; the interface above stays canonical. */
 export const Loop = {
   start: startLoop,
   create: startLoop,
   TICK_RATE,
   FIXED_STEP_SECONDS,
+  ASSIST_SPEED_SCALE,
+  advanceAccumulator,
 } as const;
 
 export default startLoop;

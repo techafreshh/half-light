@@ -38,6 +38,8 @@ export const level05Bridge: LevelDef = {
   // At the spawn, as in Levels 1 and 6: the touch box must overlap the
   // player's opening box or the checkpoint can never activate.
   checkpoints: [{ x: 4.5, y: 0.5 }],
+  // Mid-span assist checkpoint; its snapshot keeps the bridge intact there.
+  assistCheckpoint: { x: 21, y: 0.5 },
   hints: [{ at: { x: 2, y: 2.2 }, text: 'SHIFT / X — rewind the bridge' }],
   narrativeAfter:
     'The dark remembers backward. Something down there is eating the rest.',

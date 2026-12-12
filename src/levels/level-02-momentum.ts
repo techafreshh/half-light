@@ -56,6 +56,8 @@ export const level02Momentum: LevelDef = {
     { x: 10.5, y: 2.6 },
   ],
   checkpoints: [{ x: -7, y: 0.5 }],
+  // Assist retry point at the pit edge, before the sliding-platform jump.
+  assistCheckpoint: { x: -1.8, y: 0.5 },
   hints: [{ at: { x: -2, y: 1.6 }, text: 'Jump, then SHIFT / X in mid-air' }],
 };
 

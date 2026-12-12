@@ -1,4 +1,10 @@
-import type { LevelDef, Rect, Vec2 } from '../levels/types.ts';
+import {
+  levelAssistCheckpoint,
+  levelCheckpointsFor,
+  type LevelDef,
+  type Rect,
+  type Vec2,
+} from '../levels/types.ts';
 import type { PlayerState, SimState } from '../sim/types.ts';
 import { overlaps, playerAabb } from '../sim/World.ts';
 
@@ -161,6 +167,25 @@ export function activeCheckpoint(
   return { index, position: checkpointPosition(state, level) };
 }
 
+/** The level's Assist-only checkpoint, or null when it does not define one. */
+export function assistCheckpoint(
+  level: Partial<LevelDef> | null | undefined,
+): Vec2 | null {
+  return levelAssistCheckpoint(level);
+}
+
+/** Ordered checkpoints as the sim sees them with Assist on or off. */
+export function checkpointsForAssist(
+  level: Pick<LevelDef, 'checkpoints'> & Partial<LevelDef>,
+  assist: boolean,
+): Vec2[] {
+  return levelCheckpointsFor(level, assist);
+}
+
+export const extraCheckpoint = assistCheckpoint;
+export const alternateCheckpoint = assistCheckpoint;
+export const effectiveCheckpoints = checkpointsForAssist;
+
 export const isCheckpointReached = isCheckpointActive;
 export const touchCheckpoint = activateCheckpoint;
 
@@ -176,6 +201,9 @@ export const Checkpoint = {
   activate: activateCheckpoint,
   lastIndex: lastCheckpointIndex,
   position: checkpointPosition,
+  assist: assistCheckpoint,
+  extra: assistCheckpoint,
+  forAssist: checkpointsForAssist,
 } as const;
 
 export default Checkpoint;
