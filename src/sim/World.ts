@@ -213,15 +213,17 @@ export class World {
     } else {
       this.level = createFlatLevel();
     }
-    // A World clone keeps the source's live mover cycle so collision matches
-    // the current frame instead of snapping back to the authored defs. Copy
-    // each state so the two worlds advance independently.
+    // A World clone keeps the source's live mover cycle and entity-owned
+    // solids so collision matches the current frame instead of snapping back
+    // to the authored defs. Copy each entry so the two worlds advance
+    // independently. A bare World starts crumbles intact; Sim refreshes these
+    // rects from snapshot state on every tick.
     this.movers = source
       ? source.movers.map((mover) => ({ ...mover }))
       : createMoverStates(this.level.movers);
-    // Crumbles start intact, so a bare World already collides with them;
-    // Sim refreshes these rects from snapshot state on every tick.
-    this.dynamicSolidsValue = this.intactCrumbleSolids();
+    this.dynamicSolidsValue = source
+      ? source.dynamicSolidsValue.map((solid) => ({ ...solid }))
+      : this.intactCrumbleSolids();
   }
 
   private intactCrumbleSolids(): SolidDef[] {

@@ -514,6 +514,21 @@ test('tick-spelled def delays resolve in fixed ticks', () => {
   assert.equal(state.collapsed, true);
 });
 
+test('a World clone keeps the live crumble collision surface', () => {
+  const sim = new Sim(level05Bridge);
+  for (let tick = 0; tick < 120; tick += 1) sim.tick({});
+  assert.equal(sim.state.world.crumbles[0].collapsed, true);
+  assert.equal(collidesWithBridge(sim.world), false);
+
+  const clone = new World(sim.world);
+
+  assert.deepEqual(clone.dynamicSolids, []);
+  assert.equal(collidesWithBridge(clone), false);
+  // A clone can still return to the authored level-start bridge explicitly.
+  clone.resetCrumbles();
+  assert.equal(collidesWithBridge(clone), true);
+});
+
 test('a bare World collides with the intact bridge until refreshed', () => {
   const world = new World(level05Bridge);
   assert.equal(world.collides(bridge.rect), true);
