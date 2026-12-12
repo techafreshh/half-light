@@ -368,6 +368,104 @@ test('quota fallback also frees ghost space for non-ghost writes', () => {
   assert.deepEqual(store.loadProgress(), nextProgress);
 });
 
+test('unstamped ghosts evict deterministically regardless of key order', () => {
+  // Ghosts written before save stamps existed carry none, and browsers
+  // enumerate Storage keys in no reliable order. Equal (missing) stamps
+  // break ties by key: the earliest level's ghost goes first, whichever
+  // way the enumerator lists them — here reversed insertion order.
+  const storage = createQuotaStorage(true);
+  const store = new SaveStore(storage);
+  for (const levelId of [
+    'level-03-elevator',
+    'level-01-swap',
+    'level-02-momentum',
+  ]) {
+    storage.setItem(
+      ghostKey(levelId),
+      JSON.stringify({ levelId, timeMs: 1000, frames: [1, 1] }),
+    );
+  }
+
+  const newest = { timeMs: 4000, frames: [4, 4] };
+  const payload = JSON.stringify({
+    ...newest,
+    levelId: 'level-04-stalker',
+    savedAt: Date.now(),
+  });
+  storage.limit =
+    storageUsage(storage) + ghostKey('level-04-stalker').length + payload.length - 1;
+
+  assert.equal(store.saveGhost('level-04-stalker', newest), true);
+  assert.equal(storage.getItem(ghostKey('level-01-swap')), null);
+  assert.notEqual(storage.getItem(ghostKey('level-03-elevator')), null);
+  assert.notEqual(storage.getItem(ghostKey('level-02-momentum')), null);
+});
+
+test('quota eviction finds ghosts on a storage without key()/length', () => {
+  const inner = createMemoryStorage();
+  inner.setItem(
+    ghostKey('level-01-swap'),
+    JSON.stringify({ levelId: 'level-01-swap', timeMs: 1000, frames: [1, 1] }),
+  );
+  inner.setItem(
+    ghostKey('level-02-momentum'),
+    JSON.stringify({ levelId: 'level-02-momentum', timeMs: 2000, frames: [2, 2] }),
+  );
+  let failuresLeft = 1;
+  const storage: StorageLike = {
+    getItem: (key) => inner.getItem(key),
+    removeItem: (key) => inner.removeItem(key),
+    setItem: (key, value) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        // Legacy browsers surface quota as a coded Error, not a DOMException.
+        throw Object.assign(new Error('QuotaExceededError'), { code: 22 });
+      }
+      inner.setItem(key, value);
+    },
+  };
+  const store = new SaveStore(storage);
+
+  // Stored keys on this stub live in the inner map, so mirror them as own
+  // properties the way a real Storage object exposes them.
+  Object.assign(storage, {
+    [ghostKey('level-01-swap')]: inner.getItem(ghostKey('level-01-swap')),
+    [ghostKey('level-02-momentum')]: inner.getItem(
+      ghostKey('level-02-momentum'),
+    ),
+  });
+  const removeItem = storage.removeItem.bind(storage);
+  storage.removeItem = (key) => {
+    delete (storage as Record<string, unknown>)[key];
+    removeItem(key);
+  };
+
+  assert.equal(
+    store.saveGhost('level-03-elevator', { timeMs: 3000, frames: [3, 3] }),
+    true,
+  );
+  assert.equal(inner.getItem(ghostKey('level-01-swap')), null);
+  assert.notEqual(inner.getItem(ghostKey('level-02-momentum')), null);
+  assert.equal(store.loadGhost('level-03-elevator')?.timeMs, 3000);
+});
+
+test('bare-number best times and spark index lists normalize to the schema', () => {
+  const storage = createMemoryStorage();
+  storage.setItem(
+    SAVE_KEYS.best,
+    JSON.stringify({ 'level-02-momentum': 42180 }),
+  );
+  storage.setItem(
+    SAVE_KEYS.sparks,
+    JSON.stringify({ 'level-02-momentum': [0, 1] }),
+  );
+  const store = new SaveStore(storage);
+  assert.deepEqual(store.loadBest(), {
+    'level-02-momentum': { timeMs: 42180, deaths: 0, assist: false },
+  });
+  assert.deepEqual(store.loadSparks(), { 'level-02-momentum': 0b011 });
+});
+
 test('a quota failure with no ghost left returns false without changing data', () => {
   const storage = createQuotaStorage();
   const store = new SaveStore(storage);

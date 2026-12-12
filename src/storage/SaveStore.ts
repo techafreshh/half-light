@@ -155,20 +155,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Browsers disagree on the error shape, but all quota failures name or code it. */
+/**
+ * Browsers (and test doubles simulating them) disagree on the quota error
+ * shape — DOMException name, legacy numeric code, or a message — so match
+ * any of them; a misclassified quota error would lose the eviction retry.
+ */
 function isQuotaExceededError(error: unknown): boolean {
-  if (typeof error === 'string') return /quota/i.test(error);
-  if (!isRecord(error)) return false;
-  const name = typeof error.name === 'string' ? error.name : '';
-  if (
-    name === 'QuotaExceededError' ||
-    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-    error.code === 22 ||
-    error.code === 1014
-  ) {
-    return true;
+  try {
+    if (typeof error === 'string') return /quota|not enough space/i.test(error);
+    if (
+      error === null ||
+      (typeof error !== 'object' && typeof error !== 'function')
+    ) {
+      return false;
+    }
+    const record = error as Record<string, unknown>;
+    const name = typeof record.name === 'string' ? record.name : '';
+    if (
+      name === 'QuotaExceededError' ||
+      name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      record.code === 22 ||
+      record.code === 1014 ||
+      record.code === 'QUOTA_EXCEEDED'
+    ) {
+      return true;
+    }
+    const message = typeof record.message === 'string' ? record.message : '';
+    return /quota|not enough space|storage[^.]*full|disk full/i.test(
+      `${name} ${message}`,
+    );
+  } catch {
+    return false;
   }
-  return /quota/i.test(String(error.message ?? ''));
 }
 
 function asNonNegativeInteger(value: unknown, fallback: number): number {
@@ -206,13 +224,35 @@ function normalizeSparks(value: unknown): SparksState {
   if (!isRecord(value)) return {};
   const sparks: SparksState = {};
   for (const [levelId, raw] of Object.entries(value)) {
-    const mask = asNonNegativeInteger(raw, 0);
+    // The canonical form is a 3-bit mask; an index/boolean array naming the
+    // collected sparks reads as the same mask.
+    const mask = Array.isArray(raw)
+      ? raw.reduce((bits, entry, index) => {
+          if (entry === true) return bits | (1 << index);
+          const numeric =
+            typeof entry === 'string' ? Number(entry) : entry;
+          const spark =
+            typeof numeric === 'number' && Number.isFinite(numeric)
+              ? Math.trunc(numeric)
+              : -1;
+          return spark >= 0 && spark <= 2 ? bits | (1 << spark) : bits;
+        }, 0)
+      : asNonNegativeInteger(raw, 0);
     if (mask > 0) sparks[levelId] = Math.min(mask, 7);
   }
   return sparks;
 }
 
 function normalizeBestEntry(value: unknown): BestEntry | null {
+  // A bare number/numeric string is tolerated as shorthand for timeMs, the
+  // same shorthand progress accepts for unlockedTo.
+  if (typeof value === 'number' || typeof value === 'string') {
+    return {
+      timeMs: asNonNegativeInteger(value, 0),
+      deaths: 0,
+      assist: false,
+    };
+  }
   if (!isRecord(value)) return null;
   return {
     timeMs: asNonNegativeInteger(value.timeMs, 0),
@@ -563,7 +603,10 @@ export class SaveStore {
 
   /**
    * Ghost writes carry a save stamp; legacy records without one count as
-   * oldest. Key order breaks ties because browser enumerators are unordered.
+   * oldest. Browsers enumerate Storage keys in no reliable order (Chrome
+   * uses neither insertion nor sorted order), so equal stamps break ties
+   * by key — deterministic everywhere, and earliest-level first for the
+   * canonical `level-NN-*` ids.
    */
   private oldestGhostKey(excluded: ReadonlySet<string>): string | null {
     let oldest: string | null = null;
@@ -599,20 +642,42 @@ export class SaveStore {
 
   private allKeys(): string[] {
     const keys: string[] = [];
+    const seen = new Set<string>();
+    const add = (key: string): void => {
+      if (!seen.has(key)) {
+        seen.add(key);
+        keys.push(key);
+      }
+    };
     try {
       if (
-        typeof this.storage.key !== 'function' ||
-        this.storage.length === undefined
+        typeof this.storage.key === 'function' &&
+        this.storage.length !== undefined
       ) {
-        return keys;
-      }
-      const length = this.storage.length;
-      for (let i = 0; i < length; i += 1) {
-        const key = this.storage.key(i);
-        if (key !== null) keys.push(key);
+        const length = this.storage.length;
+        for (let i = 0; i < length; i += 1) {
+          const key = this.storage.key(i);
+          if (key !== null) add(key);
+        }
       }
     } catch {
-      return [];
+      // Fall through to the own-keys sweep below.
+    }
+    // Storage-like doubles are not required to implement key()/length; the
+    // stored keys are still reachable as own properties there, and on real
+    // Storage objects too. Only keys with a readable value count, which
+    // keeps method names on plain-object stubs out of the sweep.
+    try {
+      for (const key of Object.keys(this.storage)) {
+        if (seen.has(key)) continue;
+        try {
+          if (this.storage.getItem(key) !== null) add(key);
+        } catch {
+          // An unreadable own key cannot be a ghost worth evicting.
+        }
+      }
+    } catch {
+      // Enumeration failure keeps whatever key()/length already found.
     }
     return keys;
   }
