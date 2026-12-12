@@ -45,6 +45,14 @@ export interface SettingsState {
   volume: number;
 }
 
+/**
+ * Sparse settings patch. An explicit `undefined` means "leave this setting as
+ * it is" — callers commonly build these patches from optional values.
+ */
+export type SettingsPatch = {
+  [K in keyof SettingsState]?: SettingsState[K] | undefined;
+};
+
 export interface GhostData {
   levelId: string;
   timeMs: number;
@@ -73,7 +81,7 @@ export interface SavePatch {
   completed?: string[];
   sparks?: SparksState;
   best?: BestState;
-  settings?: Partial<SettingsState>;
+  settings?: SettingsPatch;
 }
 
 /** The subset of the Storage API the store needs; tests can pass a Map-backed stub. */
@@ -285,6 +293,24 @@ function normalizeSettings(value: unknown): SettingsState {
   };
 }
 
+/**
+ * Drops undefined-valued keys before a patch is merged over the stored slice.
+ * `undefined` marks "no value" in a patch built from optionals, but once it is
+ * in the merged record normalizeSettings cannot tell it apart from corrupt
+ * data and resets the whole setting to DEFAULT_SETTINGS (#29). Only defined
+ * values may reach the merge. Spreading a nullish patch is safe, so a JS
+ * caller passing nothing behaves as an empty patch.
+ */
+export function definedSettingsPatch(patch: SettingsPatch): SettingsPatch {
+  const defined: SettingsPatch = { ...patch };
+  if (defined.assist === undefined) delete defined.assist;
+  if (defined.ghost === undefined) delete defined.ghost;
+  if (defined.postFx === undefined) delete defined.postFx;
+  if (defined.muted === undefined) delete defined.muted;
+  if (defined.volume === undefined) delete defined.volume;
+  return defined;
+}
+
 function normalizeGhost(value: unknown, levelId: string): GhostData | null {
   if (!isRecord(value) || !Array.isArray(value.frames)) return null;
   const frames = value.frames.filter(
@@ -459,7 +485,7 @@ export class SaveStore {
     return this.loadSettings();
   }
 
-  setSettings(settings: Partial<SettingsState>): boolean {
+  setSettings(settings: SettingsPatch): boolean {
     return this.saveSettings(settings);
   }
 
@@ -467,8 +493,14 @@ export class SaveStore {
     return normalizeSettings(this.readSlice('settings'));
   }
 
-  saveSettings(settings: Partial<SettingsState>): boolean {
-    const merged = normalizeSettings({ ...this.loadSettings(), ...settings });
+  saveSettings(settings: SettingsPatch): boolean {
+    // Merge over the stored slice, never over DEFAULT_SETTINGS: normalizeSettings
+    // falls back to the default for anything it cannot read, which would turn a
+    // caller's explicit `undefined` into a reset of that setting (#29).
+    const merged = normalizeSettings({
+      ...this.loadSettings(),
+      ...definedSettingsPatch(settings),
+    });
     return this.write(SAVE_KEYS.settings, merged);
   }
 

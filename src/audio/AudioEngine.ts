@@ -1,6 +1,8 @@
 import {
   SaveStore,
   defaultSettings,
+  definedSettingsPatch,
+  type SettingsPatch,
   type SettingsState,
 } from '../storage/SaveStore.ts';
 import type { SimEvent } from '../sim/events.ts';
@@ -132,7 +134,7 @@ export interface AudioDebugState {
 export interface AudioEngineOptions {
   context?: AudioContextLike | null;
   storage?: SaveStore | null;
-  settings?: Partial<SettingsState>;
+  settings?: SettingsPatch;
   sampleRate?: number;
   bpm?: number;
   beats?: number;
@@ -719,7 +721,7 @@ export class AudioEngine {
     const settings: SettingsState = {
       ...defaultSettings(),
       ...stored,
-      ...(options.settings ?? {}),
+      ...definedSettingsPatch(options.settings ?? {}),
     };
     this.mutedValue = settings.muted;
     this.volumeValue = clamp(settings.volume, 0, 1);

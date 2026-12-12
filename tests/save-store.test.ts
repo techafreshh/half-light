@@ -10,6 +10,7 @@ import SaveStore, {
   ghostKey,
   loadSave,
   type SaveData,
+  type SettingsPatch,
   type StorageLike,
 } from '../src/storage/SaveStore.ts';
 import { buildLevelGridTiles } from '../src/ui/LevelGrid.ts';
@@ -119,6 +120,88 @@ test('progress, sparks, best, settings and ghost values round-trip', () => {
     assist: false,
     frames: [1.25, 2.5],
   });
+});
+
+test('an explicit-undefined settings patch keeps the stored value', () => {
+  const storage = createMemoryStorage();
+  const store = new SaveStore(storage);
+  store.saveSettings({
+    assist: true,
+    ghost: false,
+    postFx: false,
+    muted: true,
+    volume: 0.5,
+  });
+
+  const expected = {
+    assist: true,
+    ghost: false,
+    postFx: false,
+    muted: true,
+    volume: 0.5,
+  };
+  assert.equal(store.saveSettings({ volume: undefined }), true);
+  assert.deepEqual(store.loadSettings(), expected);
+
+  // The resolved value must be what actually landed in storage, not just
+  // what the reader coerces back to.
+  const persisted = JSON.parse(
+    storage.getItem(SAVE_KEYS.settings) ?? '{}',
+  ) as { assist?: boolean; volume?: number };
+  assert.equal(persisted.volume, 0.5);
+  assert.equal(persisted.assist, true);
+});
+
+test('every settings key survives an explicit-undefined patch', () => {
+  const storage = createMemoryStorage();
+  const store = new SaveStore(storage);
+  const expected = {
+    assist: true,
+    ghost: false,
+    postFx: false,
+    muted: true,
+    volume: 0.5,
+  };
+  store.saveSettings(expected);
+
+  const patches: SettingsPatch[] = [
+    { assist: undefined },
+    { ghost: undefined },
+    { postFx: undefined },
+    { muted: undefined },
+    { volume: undefined },
+  ];
+  for (const patch of patches) {
+    store.saveSettings(patch);
+    assert.deepEqual(store.loadSettings(), expected);
+  }
+});
+
+test('a mixed settings patch applies defined keys and leaves undefined ones alone', () => {
+  const storage = createMemoryStorage();
+  const store = new SaveStore(storage);
+  store.saveSettings({ assist: true, muted: true, volume: 0.5 });
+
+  // The motivating caller shape: a patch built from an optional value.
+  const optionalVolume: number | undefined = undefined;
+  assert.equal(
+    store.saveSettings({ volume: optionalVolume, muted: false }),
+    true,
+  );
+  assert.deepEqual(store.loadSettings(), {
+    assist: true,
+    ghost: true,
+    postFx: true,
+    muted: false,
+    volume: 0.5,
+  });
+
+  assert.equal(store.save({ settings: { volume: undefined } }), true);
+  assert.equal(store.loadSettings().volume, 0.5);
+
+  const beforeEmptyPatch = store.loadSettings();
+  assert.equal(store.saveSettings({}), true);
+  assert.deepEqual(store.loadSettings(), beforeEmptyPatch);
 });
 
 test('corrupt or out-of-range values fall back to safe defaults', () => {
