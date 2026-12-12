@@ -129,6 +129,8 @@ test('a 7 s Day run fills the 360-tick window and Night holds at its oldest floo
   assert.equal(buffer.size, 360);
   assert.equal(buffer.isFull, true);
   assert.equal(buffer.ageOf(), 359, 'the oldest retained frame is 359 ticks old');
+  assert.equal(sim.ageOf(), buffer.ageOf(), 'the sim exposes the same ageOf');
+  assert.equal(sim.ageOf(buffer.headTick), 0);
 
   const night = sim.tick({ ...IDLE, swapPressed: true });
   assert.ok(night.includes('SwappedNight'));
@@ -138,6 +140,8 @@ test('a 7 s Day run fills the 360-tick window and Night holds at its oldest floo
   assert.equal(buffer.cursorTick, buffer.oldestTick);
   assert.equal(buffer.ageOf(buffer.cursorTick), 359);
   assert.equal(buffer.ageOf(), 359);
+  assert.equal(sim.ageOf(), 359);
+  assert.equal(sim.ageOf(buffer.cursorTick), 359);
 
   const held = sim.state.world;
   for (let tick = 0; tick < 10; tick += 1) sim.tick(IDLE);

@@ -1059,6 +1059,10 @@ function boot(): void {
           activatedCheckpoints: [...persistent.activatedCheckpoints],
         },
         background: background(),
+        ageOf: activeSim ? activeSim.ageOf() : 0,
+        cursorAge: activeSim
+          ? activeSim.ageOf(activeSim.rewindBuffer.cursorTick)
+          : 0,
         webgl: renderer !== null,
         postFx: renderer?.postFx.getState() ?? null,
         audio: audioState,
@@ -1370,6 +1374,9 @@ function boot(): void {
           pausePressed: false,
           restartPressed: false,
         });
+        // The renderer samples trails per rendered frame, so a stepped tick
+        // must render here or a burst of steps records no trail history.
+        drawFrame();
         return events;
       },
       stepSim(ticks = 1, frame: Partial<InputFrame> = {}): SimEvent[] | null {
@@ -1384,6 +1391,9 @@ function boot(): void {
               ? frame
               : { ...frame, swapPressed: false, jumpPressed: false };
           events.push(...(stepActiveSim(tickFrame) ?? []));
+          // Render per tick for the same reason tickSim does: trail samples
+          // are recorded from rendered frames, not from sim ticks.
+          drawFrame();
         }
         hud.update(currentSimState());
         updateDebug({
