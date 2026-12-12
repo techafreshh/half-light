@@ -5,6 +5,7 @@ import { level03Elevator } from './level-03-elevator.ts';
 import { level04Stalker } from './level-04-stalker.ts';
 import { level05Bridge } from './level-05-bridge.ts';
 import { level06Cannon } from './level-06-cannon.ts';
+import { level07Window } from './level-07-window.ts';
 
 export { level01Swap, level1Swap, LEVEL_01_SWAP } from './level-01-swap.ts';
 export {
@@ -36,6 +37,12 @@ export {
   LEVEL_06_CANNON,
   LEVEL_06_THE_CANNON,
 } from './level-06-cannon.ts';
+export {
+  level07Window,
+  level7Window,
+  LEVEL_07_WINDOW,
+  LEVEL_07_THE_WINDOW,
+} from './level-07-window.ts';
 
 export interface LevelEntry {
   /** 1-based level number; the grid and save progress use the same ordinal. */
@@ -59,7 +66,7 @@ export const LEVEL_REGISTRY: readonly LevelEntry[] = [
   { level: 4, id: 'level-04-the-stalker', name: 'The stalker', def: level04Stalker },
   { level: 5, id: 'level-05-the-bridge', name: 'The bridge', def: level05Bridge },
   { level: 6, id: 'level-06-the-cannon', name: 'The cannon', def: level06Cannon },
-  { level: 7, id: 'level-07-the-window', name: 'The window', def: null },
+  { level: 7, id: 'level-07-the-window', name: 'The window', def: level07Window },
   { level: 8, id: 'level-08-the-chain', name: 'The chain', def: null },
   { level: 9, id: 'level-09-the-knot', name: 'The knot', def: null },
   { level: 10, id: 'level-10-the-finale', name: 'The finale', def: null },

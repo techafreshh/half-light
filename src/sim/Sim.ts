@@ -330,6 +330,13 @@ export class Sim {
     return this.rewindBuffer;
   }
 
+  /** Ticks behind the write head for `tick` (oldest retained frame by default). */
+  ageOf(tick?: number): number {
+    return tick === undefined
+      ? this.rewindBuffer.ageOf()
+      : this.rewindBuffer.ageOf(tick);
+  }
+
   get player(): PlayerState {
     return this.state.persistent.player;
   }

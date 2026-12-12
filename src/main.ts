@@ -18,10 +18,14 @@ import {
   TRAIL_COLORS,
   TRAIL_FRESH_COLOR,
   TRAIL_HOT_SECONDS,
+  TRAIL_HOT_TICKS,
   TRAIL_MAX_AGE_SECONDS,
+  TRAIL_MAX_AGE_TICKS,
   TRAIL_MID_COLOR,
   TRAIL_OLD_COLOR,
   getPalette,
+  trailAgeSeconds,
+  trailAgeTicks,
   trailColor,
   trailColorBanded,
   trailColorCss,
@@ -377,6 +381,11 @@ interface HalfLightDebugApi {
   /** Authored simulation currently on screen; null on shell/preview screens. */
   readonly sim: Sim | null;
   readonly activeSim: Sim | null;
+  /** The sim's 360-tick history ring; null on shell/preview screens. */
+  readonly rewindBuffer: Sim['rewindBuffer'] | null;
+  readonly buffer: Sim['rewindBuffer'] | null;
+  /** Ticks behind the write head for `tick` (oldest retained frame by default). */
+  ageOf(tick?: number): number;
   readonly state: GameState | SimState;
   readonly simState: SimState;
   readonly renderState: SimState;
@@ -446,7 +455,9 @@ interface HalfLightDebugApi {
     readonly mid: string;
     readonly old: string;
     readonly hotSeconds: number;
+    readonly hotTicks: number;
     readonly maxAgeSeconds: number;
+    readonly maxAgeTicks: number;
     readonly colors: readonly string[];
     readonly color: typeof trailColor;
     readonly colorAt: typeof trailColor;
@@ -458,6 +469,8 @@ interface HalfLightDebugApi {
     readonly css: typeof trailColorCss;
     readonly rgb: typeof trailColorRgb;
     readonly ticks: typeof trailColorForAgeTicks;
+    readonly ageTicks: typeof trailAgeTicks;
+    readonly ageSeconds: typeof trailAgeSeconds;
   };
   trailColor: typeof trailColor;
   trailColorBanded: typeof trailColorBanded;
@@ -466,11 +479,15 @@ interface HalfLightDebugApi {
   trailColorCss: typeof trailColorCss;
   trailColorRgb: typeof trailColorRgb;
   trailColorForAgeTicks: typeof trailColorForAgeTicks;
+  trailAgeTicks: typeof trailAgeTicks;
+  trailAgeSeconds: typeof trailAgeSeconds;
   trailColors: readonly string[];
   trailFresh: string;
   trailMid: string;
   trailOld: string;
   trailHotSeconds: number;
+  trailHotTicks: number;
+  trailMaxAgeTicks: number;
 }
 
 interface DebugWindow extends Window {
@@ -1042,9 +1059,25 @@ function boot(): void {
           activatedCheckpoints: [...persistent.activatedCheckpoints],
         },
         background: background(),
+        ageOf: activeSim ? activeSim.ageOf() : 0,
+        cursorAge: activeSim
+          ? activeSim.ageOf(activeSim.rewindBuffer.cursorTick)
+          : 0,
         webgl: renderer !== null,
         postFx: renderer?.postFx.getState() ?? null,
         audio: audioState,
+        history: activeSim
+          ? {
+              capacity: activeSim.rewindBuffer.capacity,
+              headTick: activeSim.rewindBuffer.headTick,
+              oldestTick: activeSim.rewindBuffer.oldestTick,
+              cursorTick: activeSim.rewindBuffer.cursorTick,
+              ageOf: activeSim.rewindBuffer.ageOf(),
+              cursorAge: activeSim.rewindBuffer.ageOf(
+                activeSim.rewindBuffer.cursorTick,
+              ),
+            }
+          : null,
       });
     }
     app?.setAttribute('data-tick', String(tickCount));
@@ -1249,6 +1282,18 @@ function boot(): void {
       get activeSim(): Sim | null {
         return activeSim;
       },
+      get rewindBuffer(): Sim['rewindBuffer'] | null {
+        return activeSim?.rewindBuffer ?? null;
+      },
+      get buffer(): Sim['rewindBuffer'] | null {
+        return activeSim?.rewindBuffer ?? null;
+      },
+      ageOf(tick?: number): number {
+        if (!activeSim) return 0;
+        return tick === undefined
+          ? activeSim.rewindBuffer.ageOf()
+          : activeSim.rewindBuffer.ageOf(tick);
+      },
       get renderState(): SimState {
         return currentSimState();
       },
@@ -1329,6 +1374,9 @@ function boot(): void {
           pausePressed: false,
           restartPressed: false,
         });
+        // The renderer samples trails per rendered frame, so a stepped tick
+        // must render here or a burst of steps records no trail history.
+        drawFrame();
         return events;
       },
       stepSim(ticks = 1, frame: Partial<InputFrame> = {}): SimEvent[] | null {
@@ -1343,6 +1391,9 @@ function boot(): void {
               ? frame
               : { ...frame, swapPressed: false, jumpPressed: false };
           events.push(...(stepActiveSim(tickFrame) ?? []));
+          // Render per tick for the same reason tickSim does: trail samples
+          // are recorded from rendered frames, not from sim ticks.
+          drawFrame();
         }
         hud.update(currentSimState());
         updateDebug({
@@ -1483,7 +1534,9 @@ function boot(): void {
         mid: TRAIL_MID_COLOR,
         old: TRAIL_OLD_COLOR,
         hotSeconds: TRAIL_HOT_SECONDS,
+        hotTicks: TRAIL_HOT_TICKS,
         maxAgeSeconds: TRAIL_MAX_AGE_SECONDS,
+        maxAgeTicks: TRAIL_MAX_AGE_TICKS,
         colors: TRAIL_COLORS,
         color: trailColor,
         colorAt: trailColor,
@@ -1495,6 +1548,8 @@ function boot(): void {
         css: trailColorCss,
         rgb: trailColorRgb,
         ticks: trailColorForAgeTicks,
+        ageTicks: trailAgeTicks,
+        ageSeconds: trailAgeSeconds,
       },
       trailColor,
       trailColorBanded,
@@ -1503,11 +1558,15 @@ function boot(): void {
       trailColorCss,
       trailColorRgb,
       trailColorForAgeTicks,
+      trailAgeTicks,
+      trailAgeSeconds,
       trailColors: TRAIL_COLORS,
       trailFresh: TRAIL_FRESH_COLOR,
       trailMid: TRAIL_MID_COLOR,
       trailOld: TRAIL_OLD_COLOR,
       trailHotSeconds: TRAIL_HOT_SECONDS,
+      trailHotTicks: TRAIL_HOT_TICKS,
+      trailMaxAgeTicks: TRAIL_MAX_AGE_TICKS,
     };
   }
 
@@ -1557,6 +1616,8 @@ function boot(): void {
   globals.trailColorBanded = trailColorBanded;
   globals.trailColorRgb = trailColorRgb;
   globals.trailColorForAgeTicks = trailColorForAgeTicks;
+  globals.trailAgeTicks = trailAgeTicks;
+  globals.trailAgeSeconds = trailAgeSeconds;
   globals.getPalette = getPalette;
   const sharedPostFx = renderer?.postFx ?? null;
   globals.postFx = sharedPostFx;
