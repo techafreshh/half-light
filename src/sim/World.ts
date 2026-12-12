@@ -58,6 +58,24 @@ function finite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+/**
+ * How many equal substeps a travel delta needs to keep every step shorter than
+ * half the body's dimension on that axis. Such a step is always smaller than
+ * the body plus any positive solid thickness, so it must overlap a solid it
+ * crosses instead of jumping clean over it. A non-positive dimension falls back
+ * to one step, matching the unresolvable-body behaviour of `overlaps`.
+ */
+function substepCount(delta: number, dimension: number): number {
+  if (delta === 0) return 0;
+  const maxStep =
+    Number.isFinite(dimension) && dimension > 0
+      ? dimension / 2
+      : Math.abs(delta);
+  // The EPSILON fudge keeps a delta that sits exactly on the threshold (the
+  // 0.5-tile terminal fall equals PLAYER_HEIGHT / 2) at a single step.
+  return Math.max(1, Math.ceil(Math.abs(delta) / maxStep - EPSILON));
+}
+
 function normalizeSolid(solid: SolidDef): SolidDef | null {
   const width = finite(solid.width, 0);
   const height = finite(solid.height, 0);
@@ -305,6 +323,9 @@ export class World {
   /**
    * Resolve horizontal movement first, then vertical. Separating the axes stops
    * a diagonal move from clipping through inside corners at high speed.
+   * A large delta is substepped per axis to at most half the body's dimension
+   * per step, so a hand-set velocity cannot cross a thin solid in one jump.
+   * Normal-play deltas stay a single step and take exactly the plain path.
    */
   moveAabb(
     body: Aabb,
@@ -317,40 +338,55 @@ export class World {
     let hitY = false;
     let grounded = false;
     let ceiling = false;
+    // A non-finite delta would corrupt the body, and an infinite one would
+    // never exhaust its substeps; treat it as no travel, the same way every
+    // other sim input is sanitised.
+    const stepX = finite(deltaX, 0);
+    const stepY = finite(deltaY, 0);
 
-    if (deltaX !== 0) {
-      body.x += deltaX;
-      for (const solid of solids) {
-        if (!overlaps(body, solid)) continue;
-        hitX = true;
-        if (deltaX > 0) body.x = Math.min(body.x, solid.x - body.width);
-        else body.x = Math.max(body.x, solid.x + solid.width);
+    const stepsX = substepCount(stepX, body.width);
+    if (stepsX > 0) {
+      const subStepX = stepX / stepsX;
+      for (let step = 0; step < stepsX; step += 1) {
+        body.x += subStepX;
+        for (const solid of solids) {
+          if (!overlaps(body, solid)) continue;
+          hitX = true;
+          if (stepX > 0) body.x = Math.min(body.x, solid.x - body.width);
+          else body.x = Math.max(body.x, solid.x + solid.width);
+        }
       }
     }
 
-    if (deltaY !== 0) {
-      body.y += deltaY;
-      if (deltaY < 0) {
-        let landingTop = -Infinity;
-        for (const solid of solids) {
-          if (!overlaps(body, solid)) continue;
-          landingTop = Math.max(landingTop, solid.y + solid.height);
-        }
-        if (Number.isFinite(landingTop)) {
-          body.y = landingTop;
-          hitY = true;
-          grounded = true;
-        }
-      } else {
-        let ceilingBottom = Infinity;
-        for (const solid of solids) {
-          if (!overlaps(body, solid)) continue;
-          ceilingBottom = Math.min(ceilingBottom, solid.y);
-        }
-        if (Number.isFinite(ceilingBottom)) {
-          body.y = ceilingBottom - body.height;
-          hitY = true;
-          ceiling = true;
+    const stepsY = substepCount(stepY, body.height);
+    if (stepsY > 0) {
+      const subStepY = stepY / stepsY;
+      for (let step = 0; step < stepsY; step += 1) {
+        body.y += subStepY;
+        // Flags accumulate across substeps: once a substep lands or hits the
+        // ceiling, the remaining ones re-snap to the same face.
+        if (stepY < 0) {
+          let landingTop = -Infinity;
+          for (const solid of solids) {
+            if (!overlaps(body, solid)) continue;
+            landingTop = Math.max(landingTop, solid.y + solid.height);
+          }
+          if (Number.isFinite(landingTop)) {
+            body.y = landingTop;
+            hitY = true;
+            grounded = true;
+          }
+        } else {
+          let ceilingBottom = Infinity;
+          for (const solid of solids) {
+            if (!overlaps(body, solid)) continue;
+            ceilingBottom = Math.min(ceilingBottom, solid.y);
+          }
+          if (Number.isFinite(ceilingBottom)) {
+            body.y = ceilingBottom - body.height;
+            hitY = true;
+            ceiling = true;
+          }
         }
       }
     }
